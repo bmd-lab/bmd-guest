@@ -2,6 +2,11 @@
 
 On-cluster LLM service for the BMD Lab.
 
+The integration security contract is in [SECURITY.md](SECURITY.md). BMD Guest is
+strictly read-only; recommendations cannot become changes or deployments. The
+review-only protocol foundation and its offline tests do not activate tools or
+replace OS, SSH, API or PI-approval enforcement.
+
 Runs Gemma 4 26B A4B (Apache 2.0) under vLLM on one full H100 as a long-lived, self-requeuing SLURM job. Provides an OpenAI-compatible endpoint for diagnosis, standards questions, paper summaries, and issue drafting.
 
 ## Current baseline

@@ -2,3 +2,5 @@ logs/
 hf_cache/
 vllm_cache/
 *.out
+__pycache__/
+*.py[cod]
