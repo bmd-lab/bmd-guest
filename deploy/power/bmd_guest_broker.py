@@ -18,8 +18,11 @@ key never enters the sandbox. Standard library only.
 """
 
 import argparse
+import contextlib
+import grp
 import json
 import os
+import pwd
 import re
 import subprocess
 import sys
@@ -39,6 +42,7 @@ _ALIAS = re.compile(r"[a-z][a-z0-9_]{0,63}\Z")
 _URL = re.compile(r"http://[A-Za-z0-9.-]+:[0-9]{1,5}\Z")
 _HOST = re.compile(r"[A-Za-z0-9.-]{1,253}\Z")
 _USER = re.compile(r"[a-z_][a-z0-9_-]{0,31}\Z")
+_ACCOUNT = re.compile(r"[a-z_][a-z0-9_.-]{0,31}\Z")
 _SAFE_PATH = re.compile(r"/[A-Za-z0-9._/+@-]*\Z")
 # C0/C1 control characters except tab and newline: model text must not be able
 # to send terminal escape sequences to the person reading the answer.
@@ -85,17 +89,77 @@ def load_config(path):
     return config
 
 
-def sandbox_argv(config):
-    """The complete sandbox command. Only read-only binds; no network."""
+def host_identity(getuid=os.getuid, geteuid=os.geteuid, getgid=os.getgid,
+                  getpwuid=pwd.getpwuid, getgrgid=grp.getgrgid):
+    """The broker's own verified account, resolved on the host (which may use
+    LDAP/SSSD). Root, setuid mismatches and unsafe names are refused."""
+    uid, gid = getuid(), getgid()
+    if uid == 0 or uid != geteuid():
+        raise BrokerError("identity_not_permitted")
+    try:
+        entry = getpwuid(uid)
+    except KeyError:
+        raise BrokerError("identity_unresolvable") from None
+    if entry.pw_uid != uid or type(entry.pw_name) is not str or _ACCOUNT.fullmatch(entry.pw_name) is None:
+        raise BrokerError("identity_not_permitted")
+    try:
+        group = getgrgid(gid).gr_name
+    except KeyError:
+        group = None
+    if type(group) is not str or _ACCOUNT.fullmatch(group) is None:
+        group = "g%d" % gid
+    return {"uid": uid, "gid": gid, "user": entry.pw_name, "group": group}
+
+
+def identity_files(identity):
+    """Minimal read-only account files for the sandbox: exactly one user and
+    one group, files-only name service (no SSSD/LDAP sockets are reachable)."""
+    return {
+        "/etc/passwd": "%s:x:%d:%d::/tmp:/sbin/nologin\n" % (
+            identity["user"], identity["uid"], identity["gid"]),
+        "/etc/group": "%s:x:%d:\n" % (identity["group"], identity["gid"]),
+        "/etc/nsswitch.conf": "passwd: files\ngroup: files\nshadow: files\nhosts: files\n",
+    }
+
+
+@contextlib.contextmanager
+def identity_pipes(identity):
+    """Yield {destination: readable fd} holding the identity files. Nothing is
+    written to disk; bubblewrap copies each pipe into a read-only file."""
+    fds = {}
+    try:
+        for destination, text in identity_files(identity).items():
+            read_fd, write_fd = os.pipe()
+            fds[destination] = read_fd
+            with os.fdopen(write_fd, "wb") as writer:
+                writer.write(text.encode("ascii"))
+        yield fds
+    finally:
+        for fd in fds.values():
+            with contextlib.suppress(OSError):
+                os.close(fd)
+
+
+def sandbox_argv(config, data_fds, expected_user):
+    """The complete sandbox command. Only read-only binds; no network.
+
+    `data_fds` maps /etc/passwd, /etc/group and /etc/nsswitch.conf to pipe
+    descriptors from identity_pipes(); the host's own copies are never bound.
+    """
+    if set(data_fds) != {"/etc/passwd", "/etc/group", "/etc/nsswitch.conf"}:
+        raise BrokerError("identity_files_missing")
+    if type(expected_user) is not str or _ACCOUNT.fullmatch(expected_user) is None:
+        raise BrokerError("identity_not_permitted")
     argv = [config["bwrap"],
             "--unshare-all", "--die-with-parent", "--new-session", "--cap-drop", "ALL",
             "--clearenv", "--setenv", "PATH", "/usr/bin:/bin", "--setenv", "HOME", "/tmp",
             "--setenv", "LANG", "C.UTF-8", "--setenv", "PYTHONDONTWRITEBYTECODE", "1",
             "--setenv", "PYTHONNOUSERSITE", "1",
             "--ro-bind", "/usr", "/usr"]
-    for path in ("/bin", "/lib", "/lib64", "/sbin", "/etc/ld.so.cache", "/etc/passwd",
-                 "/etc/group", "/etc/localtime", "/etc/nsswitch.conf"):
+    for path in ("/bin", "/lib", "/lib64", "/sbin", "/etc/ld.so.cache", "/etc/localtime"):
         argv += ["--ro-bind-try", path, path]
+    for destination in sorted(data_fds):
+        argv += ["--ro-bind-data", str(data_fds[destination]), destination]
     argv += ["--ro-bind", config["runtime_env"], config["runtime_env"],
              "--ro-bind", config["bmd_guest_checkout"], "/opt/bmd-guest",
              "--tmpfs", "/tmp", "--proc", "/proc", "--dev", "/dev"]
@@ -114,7 +178,7 @@ def sandbox_argv(config):
              "-m", "bmd_guest.runtime",
              "--system-prompt", "/opt/bmd-guest/system_prompt.txt",
              "--tool-prompt", "/opt/bmd-guest/prompts/tool_protocol.txt",
-             "--max-steps", str(config["max_steps"])] + runtime_args
+             "--max-steps", str(config["max_steps"]), "--expected-user", expected_user] + runtime_args
     return argv
 
 
@@ -215,10 +279,18 @@ def terminal_safe(text):
     return _CONTROL.sub("\ufffd", text)
 
 
-def serve(config, question, popen=subprocess.Popen, chat_fn=chat, gate_fn=gate, out=sys.stdout):
+def serve(config, question, popen=subprocess.Popen, chat_fn=chat, gate_fn=gate, out=sys.stdout,
+          identity_fn=host_identity):
     """Run one session. Returns (exit code, final text or None)."""
-    process = popen(sandbox_argv(config), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                    env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}, close_fds=True)
+    try:
+        identity = identity_fn()
+    except BrokerError as error:
+        out.write("BMD Guest refused to start: %s\n" % error)
+        return 2, None
+    with identity_pipes(identity) as fds:
+        process = popen(sandbox_argv(config, fds, identity["user"]), stdin=subprocess.PIPE,
+                        stdout=subprocess.PIPE, env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
+                        close_fds=True, pass_fds=tuple(fds.values()))
     watchdog = threading.Timer(config["timeout_s"], process.kill)
     watchdog.daemon = True
     watchdog.start()

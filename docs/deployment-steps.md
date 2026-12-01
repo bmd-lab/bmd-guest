@@ -19,9 +19,10 @@ cat /proc/sys/user/max_user_namespaces 2>/dev/null; cat /proc/sys/kernel/unprivi
 bwrap --ro-bind / / --unshare-all --die-with-parent --new-session --dev /dev --proc /proc true && echo SANDBOX_OK || echo SANDBOX_FAILED
 # 2 only loopback inside (expect: lo)
 bwrap --ro-bind / / --unshare-all --die-with-parent --dev /dev --proc /proc cat /proc/net/dev | awk -F: 'NR>2{print $1}'
-# 3 the VM's Compute port: reachable outside (TCP handshake only), unreachable inside
-timeout 5 bash -c 'exec 3<>/dev/tcp/host-bmd.tau.ac.il/8000' && echo OUTSIDE_REACHABLE
-bwrap --ro-bind / / --unshare-all --die-with-parent --dev /dev --proc /proc timeout 5 bash -c 'exec 3<>/dev/tcp/host-bmd.tau.ac.il/8000' && echo INSIDE_REACHABLE_FAIL || echo INSIDE_BLOCKED
+# 3 the VM's Compute port by IP: reachable outside (TCP handshake only, no HTTP), unreachable inside
+ip=$(getent hosts host-bmd.tau.ac.il | awk '{print $1; exit}'); echo "vm_ip=$ip"
+timeout 5 bash -c "exec 3<>/dev/tcp/$ip/8000" && echo OUTSIDE_REACHABLE
+bwrap --ro-bind / / --unshare-all --die-with-parent --dev /dev --proc /proc timeout 5 bash -c "exec 3<>/dev/tcp/$ip/8000" && echo INSIDE_REACHABLE_FAIL || echo INSIDE_BLOCKED
 # 4 read-only binds really are read-only (nothing is created; expect "Read-only file system")
 bwrap --ro-bind / / --unshare-all --die-with-parent --dev /dev --proc /proc touch /usr/bmd_guest_probe
 # 5 the runtime's Python works inside (3.8+)

@@ -176,6 +176,7 @@ def _parse_args(argv):
     parser.add_argument("--max-steps", type=int, default=DEFAULT_MAX_STEPS)
     parser.add_argument("--credential-path", action="append", default=[])
     parser.add_argument("--protected-path", action="append", default=[])
+    parser.add_argument("--expected-user")
     return parser.parse_args(argv)
 
 
@@ -192,7 +193,8 @@ def main(argv=None, reader=None, writer=None):
     try:
         require_isolation(IsolationRequirements(
             forbidden_users=frozenset(), credential_paths=tuple(args.credential_path),
-            evidence_roots=readonly_roots, protected_paths=tuple(args.protected_path)))
+            evidence_roots=readonly_roots, protected_paths=tuple(args.protected_path),
+            expected_user=args.expected_user))
         evidence = EvidenceReader(roots) if roots else None
         library = ReferenceLibrary(args.library) if args.library else None
     except IsolationError as error:

@@ -44,6 +44,9 @@ class IsolationRequirements:
     require_no_new_privs: bool = True
     # The runtime must have no network: its only channel is the broker pipe.
     require_no_network: bool = True
+    # The account the broker verified on the host; the sandbox must resolve
+    # the running UID to exactly this name.
+    expected_user: Optional[str] = None
 
 
 def _access(path: str, mode: int) -> bool:
@@ -85,6 +88,8 @@ def isolation_findings(requirements: IsolationRequirements,
         user = None
     if user is None or user in requirements.forbidden_users:
         findings.append("broad_or_unknown_runtime_identity")
+    elif requirements.expected_user is not None and user != requirements.expected_user:
+        findings.append("runtime_identity_mismatch")
     for name in sorted(requirements.forbidden_env):
         if name in environ:
             findings.append("inherited_credential_environment:" + name)

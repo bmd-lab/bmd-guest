@@ -120,6 +120,19 @@ class PreflightTests(unittest.TestCase):
                 with self.assertRaises(IsolationError):
                     require_isolation(self.requirements(), environ={})
 
+    def test_identity_must_match_the_brokers_verified_account(self):
+        with patch.object(preflight, "_no_new_privs", return_value=True), \
+             patch.object(preflight, "_network_interfaces", return_value={"lo"}):
+            ok = isolation_findings(self.requirements(forbidden_users=frozenset(), expected_user=self.me), environ={})
+            self.assertNotIn("runtime_identity_mismatch", ok)
+            bad = isolation_findings(self.requirements(forbidden_users=frozenset(), expected_user="someoneelse"),
+                                     environ={})
+            self.assertIn("runtime_identity_mismatch", bad)
+            with patch("pwd.getpwuid", side_effect=KeyError("unresolvable")):
+                unknown = isolation_findings(self.requirements(forbidden_users=frozenset(), expected_user=self.me),
+                                             environ={})
+            self.assertIn("broad_or_unknown_runtime_identity", unknown)
+
     def test_root_and_unknown_identities_are_refused(self):
         with patch("os.geteuid", return_value=0), \
              patch.object(preflight, "_no_new_privs", return_value=True):

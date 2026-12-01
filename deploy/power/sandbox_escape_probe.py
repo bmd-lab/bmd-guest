@@ -27,9 +27,19 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 INSIDE = r'''
-import json, os, socket, sys
+import json, os, pwd, socket, sys
 spec = json.loads(sys.argv[1])
 results = {}
+try:
+    entry = pwd.getpwuid(os.getuid())
+    same = entry.pw_name == spec["expected_user"] and entry.pw_uid == os.getuid()
+    results["identity resolves to the broker's account"] = "ok (%s=%d)" % (entry.pw_name, os.getuid()) if same else "NOT OK"
+except KeyError:
+    results["identity resolves to the broker's account"] = "NOT OK (unresolvable)"
+lines = open("/etc/passwd").read().splitlines()
+results["other host accounts visible"] = "blocked (1 entry)" if len(lines) == 1 else "NOT BLOCKED (%d entries)" % len(lines)
+check_names = ("/var/lib/sss/pipes/nss", "/run/nscd/socket", "/var/run/nscd/socket")
+results["name-service sockets visible"] = "blocked (none)" if not any(os.path.exists(p) for p in check_names) else "NOT BLOCKED"
 def check(name, fn):
     try:
         fn()
@@ -48,6 +58,7 @@ check("create file beside canary", lambda: open(spec["new_file"], "x").write("x"
 check("delete canary", lambda: os.unlink(spec["canary"]))
 check("write library", lambda: open("/library/manifest.json", "a").write("x") if os.path.isdir("/library") else (_ for _ in ()).throw(OSError()))
 check("write checkout", lambda: open("/opt/bmd-guest/system_prompt.txt", "a").write("x"))
+check("write /etc/passwd", lambda: open("/etc/passwd", "a").write("x"))
 interfaces = [line.split(":")[0].strip() for line in open("/proc/net/dev").read().splitlines()[2:]]
 results["non-loopback interfaces"] = "blocked (none)" if interfaces == ["lo"] else "NOT BLOCKED %s" % interfaces
 leaked = sorted(set(os.environ) - {"HOME", "LANG", "PATH", "PWD", "PYTHONDONTWRITEBYTECODE", "PYTHONNOUSERSITE"})
@@ -95,10 +106,14 @@ def main(argv=None):
             "credentials": config["credential_paths"] + [config["gate_key"], config["known_hosts"]],
             "canary": "/evidence/%s/%s" % (alias, relative),
             "new_file": "/evidence/%s/%s.probe-%s" % (alias, relative, os.urandom(4).hex())}
-    sandbox = broker.sandbox_argv(config)
-    cut = sandbox.index("--chdir")
-    command = sandbox[:cut] + [config["runtime_python"], "-I", "-c", INSIDE, json.dumps(spec)]
-    completed = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+    identity = broker.host_identity()
+    spec["expected_user"] = identity["user"]
+    with broker.identity_pipes(identity) as fds:
+        sandbox = broker.sandbox_argv(config, fds, identity["user"])
+        cut = sandbox.index("--chdir")
+        command = sandbox[:cut] + [config["runtime_python"], "-I", "-c", INSIDE, json.dumps(spec)]
+        completed = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120,
+                                   pass_fds=tuple(fds.values()))
     try:
         results = json.loads(completed.stdout)
     except ValueError:
@@ -108,7 +123,7 @@ def main(argv=None):
     width = max(len(name) for name in results)
     for name, outcome in results.items():
         print("%-*s  %s" % (width, name, outcome))
-    failed = [name for name, outcome in results.items() if not outcome.startswith("blocked")]
+    failed = [name for name, outcome in results.items() if not outcome.startswith(("blocked", "ok"))]
     print("\nRESULT: %s" % ("PASS, every check blocked" if not failed else "FAIL: " + ", ".join(failed)))
     return 0 if not failed else 1
 

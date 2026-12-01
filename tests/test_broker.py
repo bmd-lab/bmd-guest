@@ -51,9 +51,88 @@ class ConfigTests(unittest.TestCase):
             shutil.rmtree(base)
 
 
+IDENTITY = {"uid": 961275, "gid": 961275, "user": "bmdguest", "group": "bmdguest"}
+FDS = {"/etc/passwd": 11, "/etc/group": 12, "/etc/nsswitch.conf": 13}
+
+
+class Entry:
+    def __init__(self, name, uid):
+        self.pw_name, self.pw_uid = name, uid
+
+
+class IdentityTests(unittest.TestCase):
+    def identity(self, uid=961275, euid=None, name="bmdguest", entry_uid=None, group="bmdguest"):
+        def getgrgid(gid):
+            if group is None:
+                raise KeyError(gid)
+            return type("G", (), {"gr_name": group})()
+
+        def getpwuid(value):
+            if name is None:
+                raise KeyError(value)
+            return Entry(name, value if entry_uid is None else entry_uid)
+
+        return broker.host_identity(getuid=lambda: uid, geteuid=lambda: uid if euid is None else euid,
+                                    getgid=lambda: 961275, getpwuid=getpwuid, getgrgid=getgrgid)
+
+    def test_verified_host_account_is_used(self):
+        self.assertEqual(self.identity(), IDENTITY)
+        self.assertEqual(self.identity(group=None)["group"], "g961275")
+        self.assertEqual(self.identity(group="bad group")["group"], "g961275")
+
+    def test_root_mismatched_and_unsafe_identities_are_refused(self):
+        for kwargs in ({"uid": 0}, {"euid": 0}, {"euid": 1000}, {"entry_uid": 0}, {"entry_uid": 961276},
+                       {"name": None}, {"name": "root\nevil"}, {"name": "x:0:0"}, {"name": "Bmd Guest"},
+                       {"name": "a" * 33}, {"name": ""}):
+            with self.subTest(kwargs=kwargs), self.assertRaises(broker.BrokerError):
+                self.identity(**kwargs)
+
+    def test_identity_files_contain_exactly_one_account_and_files_only_lookup(self):
+        files = broker.identity_files(IDENTITY)
+        self.assertEqual(files["/etc/passwd"], "bmdguest:x:961275:961275::/tmp:/sbin/nologin\n")
+        self.assertEqual(files["/etc/group"], "bmdguest:x:961275:\n")
+        self.assertNotIn("sss", files["/etc/nsswitch.conf"])
+        self.assertNotIn("ldap", files["/etc/nsswitch.conf"])
+
+    def test_identity_pipes_carry_the_files_and_are_closed_afterwards(self):
+        import os
+        with broker.identity_pipes(IDENTITY) as fds:
+            content = {dest: os.read(fd, 4096).decode() for dest, fd in fds.items()}
+        self.assertEqual(content, broker.identity_files(IDENTITY))
+        for fd in fds.values():
+            with self.assertRaises(OSError):
+                os.fstat(fd)
+
+    def test_refused_identity_means_no_sandbox_is_started(self):
+        def refuse():
+            raise broker.BrokerError("identity_not_permitted")
+
+        started = []
+        result = broker.serve(CONFIG, "q", popen=lambda *a, **k: started.append(1), identity_fn=refuse,
+                              out=io.StringIO())
+        self.assertEqual((result, started), ((2, None), []))
+
+
 class SandboxCommandTests(unittest.TestCase):
     def setUp(self):
-        self.argv = broker.sandbox_argv(CONFIG)
+        self.argv = broker.sandbox_argv(CONFIG, FDS, "bmdguest")
+
+    def test_account_files_come_from_the_broker_never_the_host(self):
+        data = [(self.argv[i + 1], self.argv[i + 2]) for i, a in enumerate(self.argv) if a == "--ro-bind-data"]
+        self.assertEqual(sorted(data), [("11", "/etc/passwd"), ("12", "/etc/group"), ("13", "/etc/nsswitch.conf")])
+        sources = [self.argv[i + 1] for i, a in enumerate(self.argv) if a in ("--ro-bind", "--ro-bind-try")]
+        for host_file in ("/etc/passwd", "/etc/group", "/etc/nsswitch.conf", "/var/lib/sss", "/var/lib/sss/pipes",
+                          "/run", "/var/run", "/etc/sssd", "/etc/openldap"):
+            self.assertNotIn(host_file, sources)
+        tail = self.argv[self.argv.index("bmd_guest.runtime"):]
+        self.assertEqual(tail[tail.index("--expected-user") + 1], "bmdguest")
+
+    def test_missing_identity_files_or_unsafe_user_are_refused(self):
+        with self.assertRaises(broker.BrokerError):
+            broker.sandbox_argv(CONFIG, {"/etc/passwd": 11}, "bmdguest")
+        for user in ("", "root\n", "x:y", None):
+            with self.subTest(user=user), self.assertRaises(broker.BrokerError):
+                broker.sandbox_argv(CONFIG, FDS, user)
 
     def test_all_namespaces_unshared_and_no_network_sharing(self):
         self.assertIn("--unshare-all", self.argv)
@@ -164,7 +243,8 @@ class ServeTests(unittest.TestCase):
             return {"ok": True}
 
         result = broker.serve(CONFIG, "question?", popen=lambda argv, **kw: process,
-                              chat_fn=chat_fn, gate_fn=gate_fn, out=io.StringIO(), **kwargs)
+                              chat_fn=chat_fn, gate_fn=gate_fn, out=io.StringIO(),
+                              identity_fn=lambda: IDENTITY, **kwargs)
         sent = [json.loads(line) for line in process.stdin.getvalue().decode().splitlines()]
         return result, calls, sent
 
@@ -190,7 +270,7 @@ class ServeTests(unittest.TestCase):
         process = FakeProcess([])
         process.stdout = io.BytesIO(b"[" * 100000 + b"]" * 100000 + b"\n")
         result = broker.serve(CONFIG, "q", popen=lambda argv, **kw: process,
-                              chat_fn=None, gate_fn=None, out=io.StringIO())
+                              chat_fn=None, gate_fn=None, out=io.StringIO(), identity_fn=lambda: IDENTITY)
         self.assertEqual(result, (1, None))
 
     def test_answers_cannot_carry_terminal_escape_sequences(self):
