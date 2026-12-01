@@ -10,6 +10,9 @@ checked against the original.
 1. Copy `library/sources.example.json` and list the sources: id, title, kind,
    authority, citation, path, plus an optional url, version and
    licence note. Use one `authority` per source:
+   - `bmd_policy`: files from a verified `bmd-policy` checkout at the
+     pinned version. For citation in conversation only; the participant's own
+     verified copy stays authoritative.
    - `bmd_compute_documentation`: the docs from the **deployed** Compute
      commit. Explanatory only; binding values still come from
      `compute_capabilities` and `compute_plan`.

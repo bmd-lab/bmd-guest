@@ -1,6 +1,33 @@
 {
   "sources": [
     {
+      "id": "bmd-policy-policy",
+      "title": "BMD Lab policy, Part 1: Laboratory research policy",
+      "kind": "policy",
+      "authority": "bmd_policy",
+      "citation": "bmd-policy POLICY.md @ <POLICY_VERSION>",
+      "path": "<POLICY_CHECKOUT>/POLICY.md",
+      "version": "<POLICY_VERSION>"
+    },
+    {
+      "id": "bmd-policy-ai-agents",
+      "title": "BMD Lab policy, Part 2: AI-agent operating policy",
+      "kind": "policy",
+      "authority": "bmd_policy",
+      "citation": "bmd-policy AI_AGENTS.md @ <POLICY_VERSION>",
+      "path": "<POLICY_CHECKOUT>/AI_AGENTS.md",
+      "version": "<POLICY_VERSION>"
+    },
+    {
+      "id": "bmd-environment-overview",
+      "title": "BMD computing environment: overview",
+      "kind": "notes",
+      "authority": "group_notes",
+      "citation": "bmd-guest docs/environment-overview.md @ <COMMIT>",
+      "path": "<BMD_GUEST_CHECKOUT>/docs/environment-overview.md",
+      "version": "<COMMIT>"
+    },
+    {
       "id": "bmd-compute-methodology",
       "title": "BMD Compute methodology",
       "kind": "documentation",

@@ -33,6 +33,10 @@ MAX_RESULT_CHARS = 20000
 MAX_CONVERSATION_CHARS = 90000
 MAX_LINE_BYTES = 16 * 1024 * 1024
 OMITTED = "[Earlier tool result omitted to fit the context window.]"
+OMITTED_TURN = "[Earlier conversation turn omitted to fit the context window.]"
+MAX_HISTORY_MESSAGES = 40
+MAX_HISTORY_CHARS = 60000
+MAX_CONTEXT_CHARS = 16000
 TOOL_RESULT_PREFIX = "Tool result for "
 ROOTS_PLACEHOLDER = "@@EVIDENCE_ROOTS@@"
 # A final answer that says something is missing, after library use, gets one
@@ -130,8 +134,10 @@ def execute(request, channel, evidence, library):
     return {"ok": False, "error": "operation_not_exposed"}
 
 
-def _fit(messages):
-    """Drop the oldest tool results first until the conversation fits."""
+def _fit(messages, keep_from=None):
+    """Drop the oldest tool results first, then the oldest earlier
+    conversation turns, until the conversation fits. The system prompt and
+    everything from index `keep_from` (the current question) are kept."""
     total = sum(len(message["content"]) for message in messages)
     for message in messages:
         if total <= MAX_CONVERSATION_CHARS:
@@ -139,7 +145,31 @@ def _fit(messages):
         if message["role"] == "user" and message["content"].startswith(TOOL_RESULT_PREFIX):
             total -= len(message["content"]) - len(OMITTED)
             message["content"] = OMITTED
+    for message in messages[1:keep_from]:
+        if total <= MAX_CONVERSATION_CHARS:
+            break
+        if message["content"] not in (OMITTED, OMITTED_TURN):
+            total -= len(message["content"]) - len(OMITTED_TURN)
+            message["content"] = OMITTED_TURN
     return messages
+
+
+def validate_history(history):
+    """Earlier turns held by the client: plain user/assistant text, bounded.
+    They are conversation data only and never carry tool results or authority."""
+    if history is None:
+        return []
+    if type(history) is not list or len(history) > MAX_HISTORY_MESSAGES:
+        raise BrokerError("history_invalid")
+    total = 0
+    for item in history:
+        if (type(item) is not dict or set(item) != {"role", "content"} or item["role"] not in ("user", "assistant")
+                or type(item["content"]) is not str or "\x00" in item["content"]):
+            raise BrokerError("history_invalid")
+        total += len(item["content"])
+    if total > MAX_HISTORY_CHARS:
+        raise BrokerError("history_invalid")
+    return [{"role": item["role"], "content": item["content"]} for item in history]
 
 
 def _result_message(request, result):
@@ -150,11 +180,13 @@ def _result_message(request, result):
 
 
 def run_session(question, channel, system_prompt, evidence=None, library=None,
-                max_steps=DEFAULT_MAX_STEPS):
-    messages = [{"role": "system", "content": system_prompt}, {"role": "user", "content": question}]
+                max_steps=DEFAULT_MAX_STEPS, history=None):
+    earlier = validate_history(history)
+    messages = [{"role": "system", "content": system_prompt}] + earlier + [{"role": "user", "content": question}]
+    keep_from = 1 + len(earlier)
     searched, rechecked = False, False
     for step in range(max_steps):
-        content = channel.call({"op": "chat", "messages": _fit(messages)})["content"]
+        content = channel.call({"op": "chat", "messages": _fit(messages, keep_from)})["content"]
         messages.append({"role": "assistant", "content": content})
         try:
             turn = parse_model_turn(content.strip())
@@ -175,7 +207,7 @@ def run_session(question, channel, system_prompt, evidence=None, library=None,
     messages.append({"role": "user", "content":
                      'The tool budget is used up. Reply now with {"final": {"text": ...}} using what you have, '
                      "and say what evidence is still missing."})
-    content = channel.call({"op": "chat", "messages": _fit(messages)})["content"]
+    content = channel.call({"op": "chat", "messages": _fit(messages, keep_from)})["content"]
     try:
         turn = parse_model_turn(content.strip())
     except PolicyError:
@@ -226,7 +258,15 @@ def main(argv=None, reader=None, writer=None):
         first = channel.receive()
         if first.get("op") != "question" or type(first.get("text")) is not str or not first["text"].strip():
             raise BrokerError("no_question")
-        answer = run_session(first["text"], channel, system_prompt, evidence, library, args.max_steps)
+        if not set(first) <= {"op", "text", "history", "context"}:
+            raise BrokerError("question_invalid")
+        context = first.get("context")
+        if context is not None:
+            if type(context) is not str or len(context) > MAX_CONTEXT_CHARS:
+                raise BrokerError("question_invalid")
+            system_prompt = system_prompt.rstrip() + "\n\n" + context.rstrip() + "\n"
+        answer = run_session(first["text"], channel, system_prompt, evidence, library, args.max_steps,
+                             history=first.get("history"))
     except BrokerError as error:
         channel.emit({"op": "abort", "error": str(error), "findings": []})
         return 1

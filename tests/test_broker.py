@@ -213,10 +213,18 @@ class ValidationTests(unittest.TestCase):
                 broker.validate_gate(message)
 
 
+class _Pipe(io.BytesIO):
+    """Keeps its contents readable after the broker closes it."""
+    closed_by_broker = False
+
+    def close(self):
+        self.closed_by_broker = True
+
+
 class FakeProcess:
     def __init__(self, lines):
-        self.stdout = io.BytesIO("".join(json.dumps(line) + "\n" for line in lines).encode())
-        self.stdin = io.BytesIO()
+        self.stdout = _Pipe("".join(json.dumps(line) + "\n" for line in lines).encode())
+        self.stdin = _Pipe()
         self.killed = False
 
     def kill(self):
@@ -245,6 +253,7 @@ class ServeTests(unittest.TestCase):
         result = broker.serve(CONFIG, "question?", popen=lambda argv, **kw: process,
                               chat_fn=chat_fn, gate_fn=gate_fn, out=io.StringIO(),
                               identity_fn=lambda: IDENTITY, **kwargs)
+        self.last_process = process
         sent = [json.loads(line) for line in process.stdin.getvalue().decode().splitlines()]
         return result, calls, sent
 
@@ -253,6 +262,7 @@ class ServeTests(unittest.TestCase):
                  {"op": "gate", "word": "identity", "input": None}, {"op": "final", "text": "answer"}]
         result, calls, sent = self.run_serve(lines)
         self.assertEqual(result, (0, "answer"))
+        self.assertTrue(self.last_process.stdin.closed_by_broker and self.last_process.stdout.closed_by_broker)
         self.assertEqual(calls, ["chat", "gate:identity"])
         self.assertEqual(sent[0], {"op": "question", "text": "question?"})
 
@@ -268,7 +278,7 @@ class ServeTests(unittest.TestCase):
 
     def test_deeply_nested_lines_end_the_session_cleanly(self):
         process = FakeProcess([])
-        process.stdout = io.BytesIO(b"[" * 100000 + b"]" * 100000 + b"\n")
+        process.stdout = _Pipe(b"[" * 100000 + b"]" * 100000 + b"\n")
         result = broker.serve(CONFIG, "q", popen=lambda argv, **kw: process,
                               chat_fn=None, gate_fn=None, out=io.StringIO(), identity_fn=lambda: IDENTITY)
         self.assertEqual(result, (1, None))

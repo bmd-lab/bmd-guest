@@ -211,9 +211,12 @@ def validate_chat(message):
     return messages
 
 
-def validate_gate(message):
+def validate_gate(message, allowed_words=GATE_WORDS):
     if set(message) != {"op", "word", "input"} or message["word"] not in GATE_WORDS:
         raise BrokerError("gate_request_invalid")
+    if message["word"] not in allowed_words:
+        # A permitted word that this channel does not offer: refused, session continues.
+        raise BrokerError("gate_word_not_offered")
     data = message["input"]
     if message["word"] != "plan":
         if data is not None:
@@ -280,7 +283,7 @@ def terminal_safe(text):
 
 
 def serve(config, question, popen=subprocess.Popen, chat_fn=chat, gate_fn=gate, out=sys.stdout,
-          identity_fn=host_identity, trace=None):
+          identity_fn=host_identity, trace=None, history=None, context=None, gate_words=GATE_WORDS):
     """Run one session. Returns (exit code, final text or None)."""
     try:
         identity = identity_fn()
@@ -301,7 +304,12 @@ def serve(config, question, popen=subprocess.Popen, chat_fn=chat, gate_fn=gate, 
 
     steps, result = 0, (1, None)
     try:
-        reply({"op": "question", "text": question})
+        first = {"op": "question", "text": question}
+        if history:
+            first["history"] = history
+        if context:
+            first["context"] = context
+        reply(first)
         while True:
             line = process.stdout.readline(MAX_LINE_BYTES + 1)
             if not line or len(line) > MAX_LINE_BYTES:
@@ -332,7 +340,7 @@ def serve(config, question, popen=subprocess.Popen, chat_fn=chat, gate_fn=gate, 
                         trace.write("[model] %s\n" % terminal_safe(content[:600]))
                     reply({"ok": True, "content": content})
                 else:
-                    word, data = validate_gate(message)
+                    word, data = validate_gate(message, gate_words)
                     gate_reply = gate_fn(config, word, data)
                     if trace is not None:
                         trace.write("[gate] %s -> ok=%s\n" % (word, gate_reply.get("ok")))
@@ -349,6 +357,11 @@ def serve(config, question, popen=subprocess.Popen, chat_fn=chat, gate_fn=gate, 
         if process.poll() is None:
             process.kill()
         process.wait()
+        for stream in (process.stdin, process.stdout):
+            try:
+                stream.close()
+            except (OSError, ValueError):
+                pass
     return result
 
 

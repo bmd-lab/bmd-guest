@@ -117,6 +117,29 @@ class LiveSandboxIdentityTests(unittest.TestCase):
                                     gate_fn=None, out=io.StringIO(), identity_fn=lambda: self.identity)
         self.assertEqual((code, answer), (0, "identity ok"))
 
+    def test_history_and_context_reach_the_model_and_plan_is_not_offered(self):
+        history = [{"role": "user", "content": "I am lee.codex."}, {"role": "assistant", "content": "Welcome."}]
+        seen = []
+        script = ['{"tool": "compute_plan", "arguments": {"structure": {"format": "poscar", "text": "Si"}, '
+                  '"desired_output": "relaxed_energy"}}', '{"final": {"text": "ok"}}']
+
+        def chat(config, messages):
+            seen.append(messages)
+            return script.pop(0)
+
+        gate_calls = []
+        code, answer = broker.serve(self.config, "What is L9?", chat_fn=chat,
+                                    gate_fn=lambda c, w, d: gate_calls.append(w) or {"ok": True},
+                                    out=io.StringIO(), identity_fn=lambda: self.identity, history=history,
+                                    context="ONBOARDING CONTEXT MARKER", gate_words=frozenset({"identity"}))
+        self.assertEqual((code, answer), (0, "ok"))
+        first = seen[0]
+        self.assertIn("ONBOARDING CONTEXT MARKER", first[0]["content"])
+        self.assertEqual(first[1:3], history)
+        self.assertEqual(first[3], {"role": "user", "content": "What is L9?"})
+        self.assertEqual(gate_calls, [])
+        self.assertIn("gate_word_not_offered", seen[1][-1]["content"])
+
     def test_mismatched_identity_is_rejected_by_the_runtime(self):
         with broker.identity_pipes(self.identity) as fds:
             argv = broker.sandbox_argv(self.config, fds, "someone-else")

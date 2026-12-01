@@ -24,7 +24,8 @@ from .readonly_protocol import Operation, PolicyError, ReadRequest
 
 SCHEMA = "bmd_guest.reference_library"
 SCHEMA_VERSION = 1
-AUTHORITIES = frozenset({"bmd_compute_documentation", "external_reference", "literature", "group_notes"})
+AUTHORITIES = frozenset({"bmd_policy", "bmd_compute_documentation", "external_reference", "literature",
+                         "group_notes"})
 MAX_LIBRARY_BYTES = 512 * 1024 * 1024
 MAX_CHUNKS = 500000
 MAX_CHUNK_CHARS = 8000
