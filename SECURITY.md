@@ -101,6 +101,16 @@ binds the runtime's single key to the gate with `restrict`, so the key cannot
 forward ports. The gate's whole Compute HTTP surface is `GET /api/v1/identity`
 and `POST /api/v1/plans` on loopback. The plan-only observer token stays on
 the VM.
+
+The runtime (`bmd_guest.runtime`) runs in a bubblewrap sandbox with every
+namespace unshared. It has no network interface besides its own loopback, no
+credentials, an empty environment and read-only binds only. Its single
+channel is a pipe to the broker (`deploy/power/bmd_guest_broker.py`). The
+broker accepts only `chat` (the configured model endpoint) and `gate` (the
+three gate words) and ends the session on anything else. BMD Compute's
+human-facing listener is unchanged by PI decision. It is unreachable from the
+runtime because the runtime has no network, not because the listener was
+restricted.
 Compute's `read` scope is excluded: its structure-search observation route
 contacts POWER and writes records, and attempt reads are owner-only. The API
 identity must be exactly `["plan"]` for the configured dedicated observer

@@ -16,7 +16,8 @@ Runs Gemma 4 26B A4B (Apache 2.0) under vLLM on one full H100 as a long-lived, s
 - Endpoint: port 8000 on the compute node
 - System prompt: supplied by the client in the `system` message (`system_prompt.txt`). When the read-only tools are active, the runtime appends `prompts/tool_protocol.txt`.
 - Reference library: built offline by an operator, read-only at runtime (see `docs/reference-library.md`)
-- Read-only infrastructure: `docs/infrastructure-requirements.md` (not yet provisioned)
+- Read-only tool runtime: `bmd_guest/runtime.py`, started in a network-less bubblewrap sandbox by `deploy/power/bmd_guest_broker.py`. Its only exits are the model and the VM gate.
+- Deployment plan, checks, acceptance tests and rollback: `docs/infrastructure-requirements.md` (not yet provisioned)
 
 ## Quick start
 

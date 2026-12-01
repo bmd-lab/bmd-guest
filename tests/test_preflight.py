@@ -71,7 +71,7 @@ class PreflightTests(unittest.TestCase):
         real_open = open
 
         def guarded(path, *args, **kwargs):
-            if str(path) != "/proc/self/status":
+            if str(path) not in ("/proc/self/status", "/proc/net/dev"):
                 raise AssertionError("unexpected file read")
             return real_open(path, *args, **kwargs)
 
@@ -97,6 +97,7 @@ class PreflightTests(unittest.TestCase):
             return False
 
         with patch.object(preflight, "_no_new_privs", return_value=True), \
+             patch.object(preflight, "_network_interfaces", return_value={"lo"}), \
              patch.object(preflight, "_access", side_effect=no_access), \
              patch("os.statvfs", return_value=_ReadOnlyStat()), \
              patch("os.geteuid", return_value=4242), \
@@ -110,6 +111,14 @@ class PreflightTests(unittest.TestCase):
             getpwuid.return_value.pw_name = "bmdguest"
             with self.assertRaises(IsolationError):
                 require_isolation(self.requirements(), environ={})
+            getpwuid.return_value.pw_name = "bmd-observer"
+            with patch.object(preflight, "_network_interfaces", return_value={"lo", "eth0"}):
+                with self.assertRaises(IsolationError) as error:
+                    require_isolation(self.requirements(), environ={})
+                self.assertEqual(error.exception.findings, ("network_interfaces_present",))
+            with patch.object(preflight, "_network_interfaces", return_value=None):
+                with self.assertRaises(IsolationError):
+                    require_isolation(self.requirements(), environ={})
 
     def test_root_and_unknown_identities_are_refused(self):
         with patch("os.geteuid", return_value=0), \

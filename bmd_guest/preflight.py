@@ -5,9 +5,11 @@ and refuse to start (no tools, no fallback) when it raises. The checks detect
 the specific broad-authority conditions found in the 2026-11-29 audit: the
 runtime running as the shared guest or a personal account, execution
 credentials or unrestricted SSH keys readable, an inherited SSH agent or token
-environment, writable evidence or protected paths, and no no_new_privs.
+environment, writable evidence or protected paths, no no_new_privs, and any
+network interface besides loopback (the runtime's only channel is the broker
+pipe).
 
-The checks use only stat/access/statvfs and /proc/self/status. They never open
+The checks use only stat/access/statvfs, /proc/self/status and /proc/net/dev. They never open
 or read credential files, and findings never include secret values.
 Deployment acceptance still requires the independent tests in SECURITY.md.
 """
@@ -40,6 +42,8 @@ class IsolationRequirements:
     protected_paths: tuple                # must not be writable, e.g. Compute checkout, /bmd/shared
     forbidden_env: frozenset = field(default=DEFAULT_FORBIDDEN_ENV)
     require_no_new_privs: bool = True
+    # The runtime must have no network: its only channel is the broker pipe.
+    require_no_network: bool = True
 
 
 def _access(path: str, mode: int) -> bool:
@@ -57,6 +61,15 @@ def _no_new_privs() -> Optional[bool]:
     except OSError:
         return None
     return None
+
+
+def _network_interfaces() -> Optional[set]:
+    try:
+        with open("/proc/net/dev", encoding="ascii", errors="replace") as table:
+            lines = table.read().splitlines()[2:]
+    except OSError:
+        return None
+    return {line.split(":", 1)[0].strip() for line in lines if ":" in line}
 
 
 def isolation_findings(requirements: IsolationRequirements,
@@ -99,6 +112,10 @@ def isolation_findings(requirements: IsolationRequirements,
             findings.append("protected_path_writable:%d" % index)
     if requirements.require_no_new_privs and _no_new_privs() is not True:
         findings.append("no_new_privs_not_set")
+    if requirements.require_no_network:
+        interfaces = _network_interfaces()
+        if interfaces is None or not interfaces <= {"lo"}:
+            findings.append("network_interfaces_present")
     return findings
 
 

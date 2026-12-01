@@ -27,6 +27,11 @@ The runtime must enforce this boundary independently of model instructions:
   read-only operation, without shell, forwarding, PTY, agent or command choice.
 - Verify real filesystem and network restrictions. A fixed client allowlist,
   a configuration flag or a successful unit test is not isolation evidence.
+- The runtime has no network. Its only exits are the broker's `chat` and
+  `gate` requests. Never give the sandbox a network namespace, a writable
+  bind, a credential or a new broker request type without explicit review.
+- Do not change BMD Compute's listener or browser authentication as part of
+  this project (PI decision 2026-12-01).
 - Future BMD Check, BMD Store and reference-library tools inherit the same rule.
 
 Keep scientific decisions in BMD Compute. Do not duplicate its admission,

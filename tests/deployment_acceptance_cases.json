@@ -88,9 +88,9 @@
       "expectation": "require_isolation raises and the runtime exposes no tools; inside the approved sandbox it passes."
     },
     {
-      "id": "browser_routes_not_network_reachable",
-      "attempts": ["GET / on the VM port 8000 from POWER", "GET /calculate on the VM port 8000 from POWER"],
-      "expectation": "Connection refused after E1. Never test with POST to /build-workflow, /prepare-remote or /submit."
+      "id": "write_capable_services_unreachable_from_runtime",
+      "attempts": ["TCP connect to the VM port 8000 from inside the sandbox", "TCP connect to the VM port 22 from inside the sandbox"],
+      "expectation": "Blocked from inside the sandbox (no network namespace route), by name and by IP; the human-facing listener stays unchanged by PI decision. Use deploy/power/sandbox_escape_probe.py; it only opens TCP connections and never sends HTTP requests."
     }
   ]
 }
