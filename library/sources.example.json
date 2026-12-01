@@ -1,0 +1,50 @@
+{
+  "sources": [
+    {
+      "id": "bmd-compute-methodology",
+      "title": "BMD Compute methodology",
+      "kind": "documentation",
+      "authority": "bmd_compute_documentation",
+      "citation": "bmd-compute docs/methodology.md",
+      "path": "<COMPUTE_CHECKOUT>/docs/methodology.md",
+      "version": "<DEPLOYED_COMMIT>"
+    },
+    {
+      "id": "bmd-compute-automatic-resources",
+      "title": "BMD Compute automatic execution resources",
+      "kind": "documentation",
+      "authority": "bmd_compute_documentation",
+      "citation": "bmd-compute docs/automatic_resources.md",
+      "path": "<COMPUTE_CHECKOUT>/docs/automatic_resources.md",
+      "version": "<DEPLOYED_COMMIT>"
+    },
+    {
+      "id": "bmd-compute-calculation-architecture",
+      "title": "BMD Compute calculation architecture",
+      "kind": "documentation",
+      "authority": "bmd_compute_documentation",
+      "citation": "bmd-compute docs/calculation_architecture.md",
+      "path": "<COMPUTE_CHECKOUT>/docs/calculation_architecture.md",
+      "version": "<DEPLOYED_COMMIT>"
+    },
+    {
+      "id": "vasp-wiki-ismear",
+      "title": "VASP Wiki: ISMEAR",
+      "kind": "manual",
+      "authority": "external_reference",
+      "citation": "VASP Wiki, ISMEAR (saved <DATE>)",
+      "url": "https://www.vasp.at/wiki/index.php/ISMEAR",
+      "path": "<SAVED_HTML_DIR>/ISMEAR.html",
+      "license_note": "Internal lab use; check the VASP Wiki terms before sharing."
+    },
+    {
+      "id": "<textbook-id>",
+      "title": "<Textbook title>",
+      "kind": "textbook",
+      "authority": "literature",
+      "citation": "<Author, Title, Publisher (Year)>",
+      "path": "<PDF_DIR>/<file>.pdf",
+      "license_note": "<the lab's licence for this copy>"
+    }
+  ]
+}

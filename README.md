@@ -14,7 +14,9 @@ Runs Gemma 4 26B A4B (Apache 2.0) under vLLM on one full H100 as a long-lived, s
 - Model: `google/gemma-4-26b-a4b-it` (FP8)
 - Environment: `/bmd/bmdguest/envs/bmd-llm`
 - Endpoint: port 8000 on the compute node
-- System prompt: supplied by the client in the `system` message (see `system_prompt.txt`)
+- System prompt: supplied by the client in the `system` message (`system_prompt.txt`). When the read-only tools are active, the runtime appends `prompts/tool_protocol.txt`.
+- Reference library: built offline by an operator, read-only at runtime (see `docs/reference-library.md`)
+- Read-only infrastructure: `docs/infrastructure-requirements.md` (not yet provisioned)
 
 ## Quick start
 

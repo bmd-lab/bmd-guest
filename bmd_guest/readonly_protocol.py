@@ -23,10 +23,14 @@ MAX_PATH_SEGMENTS = 32
 MAX_READ_BYTES = 256 * 1024
 DEFAULT_READ_BYTES = 64 * 1024
 MAX_OFFSET = 2 ** 53
+MAX_QUERY_CHARS = 500
+MAX_SEARCH_RESULTS = 10
+DEFAULT_SEARCH_RESULTS = 5
 MAX_DEPTH = 12
 MAX_NODES = 1000
 _IDENTIFIER = re.compile(r"[a-z][a-z0-9_]{0,63}\Z")
 _QUEUE = re.compile(r"[A-Za-z0-9_.-]{1,64}\Z")
+_CHUNK_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}:[0-9]{5}\Z")
 _WALLTIME = re.compile(r"[0-9]{1,4}:[0-5][0-9]:[0-5][0-9]\Z")
 # One path segment: no separator, no leading dot (so no ".", "..", or hidden
 # files such as .ssh, .git, .netrc), no shell or glob metacharacters.
@@ -50,6 +54,8 @@ class Operation(Enum):
     PLAN = "compute_plan"
     EVIDENCE_LIST = "evidence_list"
     EVIDENCE_READ = "evidence_read"
+    REFERENCE_SEARCH = "reference_search"
+    REFERENCE_READ = "reference_read"
 
 
 # This is a data catalogue, not an executor or an authority grant. There is no
@@ -65,13 +71,16 @@ _OPERATIONS = MappingProxyType({operation.value: operation for operation in Oper
 # capability producer. Compute's `read` scope is deliberately not used (its
 # observation route writes records and contacts POWER). The capability
 # `section` only filters the returned JSON client-side. Evidence is read
-# through the local contained reader from operator-configured read-only roots.
+# through the local contained reader from operator-configured read-only roots,
+# and references from the operator-built library, also mounted read-only.
 TRANSPORTS = MappingProxyType({
     Operation.IDENTITY: ("vm_gate", "identity"),
     Operation.CAPABILITIES: ("vm_gate", "capabilities"),
     Operation.PLAN: ("vm_gate", "plan"),
     Operation.EVIDENCE_LIST: ("local_readonly_evidence", None),
     Operation.EVIDENCE_READ: ("local_readonly_evidence", None),
+    Operation.REFERENCE_SEARCH: ("local_readonly_library", None),
+    Operation.REFERENCE_READ: ("local_readonly_library", None),
 })
 
 
@@ -267,12 +276,34 @@ def _evidence_read(arguments):
     return {"root": root, "path": "/".join(segments), "offset": offset, "max_bytes": size}
 
 
+def _reference_search(arguments):
+    _object(arguments, ("query",), ("limit", "authority"))
+    query = arguments["query"]
+    if type(query) is not str or not query.strip() or "\x00" in query or len(query) > MAX_QUERY_CHARS:
+        raise PolicyError("Invalid reference query.")
+    payload = {"query": query, "limit": _bounded_int(
+        arguments.get("limit", DEFAULT_SEARCH_RESULTS), 1, MAX_SEARCH_RESULTS, "Invalid result limit.")}
+    if "authority" in arguments:
+        payload["authority"] = _identifier(arguments["authority"], "Invalid authority filter.")
+    return payload
+
+
+def _reference_read(arguments):
+    _object(arguments, ("chunk",))
+    chunk = arguments["chunk"]
+    if type(chunk) is not str or _CHUNK_ID.fullmatch(chunk) is None:
+        raise PolicyError("Invalid reference passage identifier.")
+    return {"chunk": chunk}
+
+
 _PARSERS = MappingProxyType({
     Operation.IDENTITY: _no_arguments,
     Operation.CAPABILITIES: _capabilities,
     Operation.PLAN: _plan,
     Operation.EVIDENCE_LIST: _evidence_list,
     Operation.EVIDENCE_READ: _evidence_read,
+    Operation.REFERENCE_SEARCH: _reference_search,
+    Operation.REFERENCE_READ: _reference_read,
 })
 
 

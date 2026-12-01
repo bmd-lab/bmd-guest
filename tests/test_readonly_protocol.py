@@ -38,7 +38,7 @@ class ClosedAuthorityTests(unittest.TestCase):
     def test_only_the_reviewed_read_operations_exist(self):
         self.assertEqual({item.value for item in Operation}, {
             "compute_identity", "compute_capabilities", "compute_plan",
-            "evidence_list", "evidence_read",
+            "evidence_list", "evidence_read", "reference_search", "reference_read",
         })
 
     def test_every_operation_has_exactly_one_non_mutating_transport(self):
@@ -46,7 +46,7 @@ class ClosedAuthorityTests(unittest.TestCase):
         gate_words = {word for kind, word in TRANSPORTS.values() if kind == "vm_gate"}
         self.assertEqual(gate_words, {"identity", "capabilities", "plan"})
         for kind, word in TRANSPORTS.values():
-            self.assertIn(kind, {"vm_gate", "local_readonly_evidence"})
+            self.assertIn(kind, {"vm_gate", "local_readonly_evidence", "local_readonly_library"})
 
     def test_identity_and_capabilities_have_no_authority_arguments(self):
         for tool in ("compute_identity", "compute_capabilities"):
