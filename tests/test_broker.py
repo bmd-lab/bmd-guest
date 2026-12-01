@@ -36,7 +36,9 @@ class ConfigTests(unittest.TestCase):
                    {**CONFIG, "vllm_url": "https://evil"}, {**CONFIG, "gate_key": "relative"},
                    {**CONFIG, "evidence": {"Bad": "/x"}}, {**CONFIG, "evidence": {"r": "/x=y"}},
                    {**CONFIG, "max_steps": True}, {**CONFIG, "vm_user": "root; id"},
-                   {**CONFIG, "runtime_python": "/usr/bin/python3"}, {k: v for k, v in CONFIG.items() if k != "ssh"}]
+                   {**CONFIG, "runtime_python": "/usr/bin/python3"}, {k: v for k, v in CONFIG.items() if k != "ssh"},
+                   {**CONFIG, "known_hosts": "/x y/known_hosts"}, {**CONFIG, "gate_key": "/x\n-oProxyCommand=id"},
+                   {**CONFIG, "evidence": {"r": "/a,b"}}]
             for config in bad:
                 with open(path, "w") as handle:
                     json.dump(config, handle)
@@ -86,6 +88,7 @@ class GateCommandTests(unittest.TestCase):
         self.assertEqual(argv[-3:], ["--", "host-bmd.tau.ac.il", "plan"])
         joined = " ".join(argv)
         for option in ("BatchMode=yes", "IdentitiesOnly=yes", "IdentityAgent=none", "StrictHostKeyChecking=yes",
+                       "GlobalKnownHostsFile=/dev/null",
                        "ClearAllForwardings=yes", "ForwardAgent=no", "-F /dev/null"):
             self.assertIn(option, joined)
         for flag in ("-L", "-R", "-D", "-A", "-X", "-Y", "-W", "-t"):
@@ -182,6 +185,20 @@ class ServeTests(unittest.TestCase):
                 result, calls, _ = self.run_serve([line, {"op": "final", "text": "never reached"}])
                 self.assertEqual(result, (1, None))
                 self.assertEqual(calls, [])
+
+    def test_deeply_nested_lines_end_the_session_cleanly(self):
+        process = FakeProcess([])
+        process.stdout = io.BytesIO(b"[" * 100000 + b"]" * 100000 + b"\n")
+        result = broker.serve(CONFIG, "q", popen=lambda argv, **kw: process,
+                              chat_fn=None, gate_fn=None, out=io.StringIO())
+        self.assertEqual(result, (1, None))
+
+    def test_answers_cannot_carry_terminal_escape_sequences(self):
+        hostile = "ok\x1b]0;owned\x07\x1b[2J\x9b31m\x00 done\n\tnext line"
+        cleaned = broker.terminal_safe(hostile)
+        for char in ("\x1b", "\x07", "\x9b", "\x00"):
+            self.assertNotIn(char, cleaned)
+        self.assertIn("\n\tnext line", cleaned)
 
     def test_step_limit(self):
         chat = {"op": "chat", "messages": [{"role": "system", "content": "s"}]}

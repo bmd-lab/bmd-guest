@@ -39,6 +39,10 @@ _ALIAS = re.compile(r"[a-z][a-z0-9_]{0,63}\Z")
 _URL = re.compile(r"http://[A-Za-z0-9.-]+:[0-9]{1,5}\Z")
 _HOST = re.compile(r"[A-Za-z0-9.-]{1,253}\Z")
 _USER = re.compile(r"[a-z_][a-z0-9_-]{0,31}\Z")
+_SAFE_PATH = re.compile(r"/[A-Za-z0-9._/+@-]*\Z")
+# C0/C1 control characters except tab and newline: model text must not be able
+# to send terminal escape sequences to the person reading the answer.
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 CONFIG_FIELDS = {
     "vllm_url": str, "model": str, "max_tokens": int, "temperature": (int, float),
     "vm_host": str, "vm_user": str, "gate_key": str, "known_hosts": str,
@@ -72,7 +76,7 @@ def load_config(path):
     paths = [config[key] for key in PATH_FIELDS] + list(config["evidence"].values())
     paths += config["credential_paths"] + config["protected_paths"]
     paths += [config["library"]] if config["library"] else []
-    if not all(type(path) is str and os.path.isabs(path) and "=" not in path for path in paths):
+    if not all(type(path) is str and _SAFE_PATH.fullmatch(path) for path in paths):
         raise BrokerError("broker_not_configured")
     if not all(_ALIAS.fullmatch(alias) for alias in config["evidence"]):
         raise BrokerError("broker_not_configured")
@@ -120,6 +124,7 @@ def gate_argv(config, word):
     return [config["ssh"], "-T", "-F", "/dev/null",
             "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none",
             "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile=" + config["known_hosts"],
+            "-o", "GlobalKnownHostsFile=/dev/null",
             "-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no", "-o", "ForwardX11=no",
             "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4",
             "-i", config["gate_key"], "-l", config["vm_user"], "--", config["vm_host"], word]
@@ -206,6 +211,10 @@ def gate(config, word, data, run=subprocess.run):
     return reply
 
 
+def terminal_safe(text):
+    return _CONTROL.sub("\ufffd", text)
+
+
 def serve(config, question, popen=subprocess.Popen, chat_fn=chat, gate_fn=gate, out=sys.stdout):
     """Run one session. Returns (exit code, final text or None)."""
     process = popen(sandbox_argv(config), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -228,7 +237,7 @@ def serve(config, question, popen=subprocess.Popen, chat_fn=chat, gate_fn=gate, 
                 break
             try:
                 message = json.loads(line)
-            except ValueError:
+            except (ValueError, RecursionError):
                 result = (1, None)
                 break
             op = message.get("op") if type(message) is dict else None
@@ -237,7 +246,7 @@ def serve(config, question, popen=subprocess.Popen, chat_fn=chat, gate_fn=gate, 
                 break
             if op == "abort":
                 out.write("BMD Guest refused to start: %s %s\n" % (
-                    str(message.get("error"))[:64], json.dumps(message.get("findings", []))[:2000]))
+                    terminal_safe(str(message.get("error"))[:64]), json.dumps(message.get("findings", []))[:2000]))
                 result = (2, None)
                 break
             steps += 1
@@ -277,7 +286,7 @@ def main(argv=None):
         return 1
     code, answer = serve(config, args.question)
     if answer is not None:
-        print(answer)
+        print(terminal_safe(answer))
     elif code == 1:
         print("BMD Guest ended without an answer (protocol, timeout or step limit).", file=sys.stderr)
     return code

@@ -155,6 +155,10 @@ awk '!/^#/ && NF {print (($1 ~ /^(ssh-|ecdsa-|sk-)/) ? "options=none" : "options
 
 ## 4. Proposed live configuration (after the checks, with your approval)
 
+The order, per-step acceptance tests and undo steps are in
+`docs/deployment-steps.md` (S1–S8). The security review is in
+`docs/security-review-2026-12-01.md`.
+
 All paths are proposals. The `<…>` values come from the checks.
 
 **L1–L2, VM (`leeburton`):**
