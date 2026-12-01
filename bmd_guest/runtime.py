@@ -18,6 +18,7 @@ The first line from the broker is {"op": "question", "text": "..."}.
 
 import argparse
 import json
+import re
 import sys
 
 from .evidence import EvidenceReader
@@ -34,6 +35,16 @@ MAX_LINE_BYTES = 16 * 1024 * 1024
 OMITTED = "[Earlier tool result omitted to fit the context window.]"
 TOOL_RESULT_PREFIX = "Tool result for "
 ROOTS_PLACEHOLDER = "@@EVIDENCE_ROOTS@@"
+# A final answer that says something is missing, after library use, gets one
+# request to search again for that item before it is accepted.
+_ABSENCE = re.compile(
+    r"not (?:explicitly )?(?:documented|specified|described|stated|mentioned|covered|found|available)"
+    r"|no (?:information|documentation|mention|details?) (?:about|on|of|for|regarding)"
+    r"|(?:does|do) not (?:specify|mention|document|describe|state)|is undocumented", re.I)
+RECHECK = ("Before this answer is accepted: it says some information is not documented or not available. "
+           "Run at least one more reference_search aimed at exactly that item, with different wording "
+           "(for example the INCAR tag, a synonym, or the document's section name), read the best passage, "
+           "then give your final answer. If it is still absent, say which searches you made.")
 
 
 class BrokerError(Exception):
@@ -141,7 +152,8 @@ def _result_message(request, result):
 def run_session(question, channel, system_prompt, evidence=None, library=None,
                 max_steps=DEFAULT_MAX_STEPS):
     messages = [{"role": "system", "content": system_prompt}, {"role": "user", "content": question}]
-    for _step in range(max_steps):
+    searched, rechecked = False, False
+    for step in range(max_steps):
         content = channel.call({"op": "chat", "messages": _fit(messages)})["content"]
         messages.append({"role": "assistant", "content": content})
         try:
@@ -152,7 +164,13 @@ def run_session(question, channel, system_prompt, evidence=None, library=None,
                              "one tool request or one final answer." % error})
             continue
         if isinstance(turn, Advice):
+            if searched and not rechecked and step < max_steps - 1 and _ABSENCE.search(turn.text):
+                rechecked = True
+                messages.append({"role": "user", "content": RECHECK})
+                continue
             return turn.text
+        if turn.operation is Operation.REFERENCE_SEARCH:
+            searched = True
         messages.append({"role": "user", "content": _result_message(turn, execute(turn, channel, evidence, library))})
     messages.append({"role": "user", "content":
                      'The tool budget is used up. Reply now with {"final": {"text": ...}} using what you have, '

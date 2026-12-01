@@ -280,7 +280,7 @@ def terminal_safe(text):
 
 
 def serve(config, question, popen=subprocess.Popen, chat_fn=chat, gate_fn=gate, out=sys.stdout,
-          identity_fn=host_identity):
+          identity_fn=host_identity, trace=None):
     """Run one session. Returns (exit code, final text or None)."""
     try:
         identity = identity_fn()
@@ -327,10 +327,16 @@ def serve(config, question, popen=subprocess.Popen, chat_fn=chat, gate_fn=gate, 
                 break
             try:
                 if op == "chat":
-                    reply({"ok": True, "content": chat_fn(config, validate_chat(message))})
+                    content = chat_fn(config, validate_chat(message))
+                    if trace is not None:
+                        trace.write("[model] %s\n" % terminal_safe(content[:600]))
+                    reply({"ok": True, "content": content})
                 else:
                     word, data = validate_gate(message)
-                    reply({"ok": True, "reply": gate_fn(config, word, data)})
+                    gate_reply = gate_fn(config, word, data)
+                    if trace is not None:
+                        trace.write("[gate] %s -> ok=%s\n" % (word, gate_reply.get("ok")))
+                    reply({"ok": True, "reply": gate_reply})
             except BrokerError as error:
                 if str(error).endswith("_invalid"):
                     result = (1, None)
@@ -349,6 +355,8 @@ def serve(config, question, popen=subprocess.Popen, chat_fn=chat, gate_fn=gate, 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Ask BMD Guest one question (read-only).")
     parser.add_argument("--config", default=os.path.expanduser("~/.config/bmd-guest/broker.json"))
+    parser.add_argument("--trace", action="store_true",
+                        help="print each model action and gate call to stderr (no secrets are involved)")
     parser.add_argument("question")
     args = parser.parse_args(argv)
     try:
@@ -356,7 +364,7 @@ def main(argv=None):
     except BrokerError as error:
         print("error: %s" % error, file=sys.stderr)
         return 1
-    code, answer = serve(config, args.question)
+    code, answer = serve(config, args.question, trace=sys.stderr if args.trace else None)
     if answer is not None:
         print(terminal_safe(answer))
     elif code == 1:

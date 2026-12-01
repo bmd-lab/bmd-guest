@@ -280,6 +280,19 @@ class ServeTests(unittest.TestCase):
             self.assertNotIn(char, cleaned)
         self.assertIn("\n\tnext line", cleaned)
 
+    def test_trace_shows_model_actions_and_gate_calls_safely(self):
+        lines = [{"op": "chat", "messages": [{"role": "system", "content": "s"}, {"role": "user", "content": "q"}]},
+                 {"op": "gate", "word": "identity", "input": None}, {"op": "final", "text": "answer"}]
+        process = FakeProcess(lines)
+        trace = io.StringIO()
+        broker.serve(CONFIG, "q", popen=lambda argv, **kw: process,
+                     chat_fn=lambda c, m: '{"tool": "reference_search", "arguments": {"query": "k\x1b[2Jpoints"}}',
+                     gate_fn=lambda c, w, d: {"ok": True}, out=io.StringIO(), identity_fn=lambda: IDENTITY, trace=trace)
+        text = trace.getvalue()
+        self.assertIn('[model] {"tool": "reference_search"', text)
+        self.assertIn("[gate] identity -> ok=True", text)
+        self.assertNotIn("\x1b", text)
+
     def test_step_limit(self):
         chat = {"op": "chat", "messages": [{"role": "system", "content": "s"}]}
         result, calls, _ = self.run_serve([chat] * 100)

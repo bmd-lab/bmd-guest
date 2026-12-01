@@ -125,8 +125,9 @@ class SearchTests(LibraryFixture):
         result = self.library.search(search("EDIFFG geometry optimisation"))
         top = result["results"][0]
         self.assertEqual(top["source"], "bmd-compute-methodology")
-        for key in ("chunk", "title", "authority", "citation", "version", "page", "section", "score", "snippet"):
+        for key in ("chunk", "title", "authority", "citation", "version", "page", "section", "score", "text"):
             self.assertIn(key, top)
+        self.assertNotIn("snippet", top)
         self.assertIn("not binding", result["note"])
 
     def test_authority_filter_and_limit(self):

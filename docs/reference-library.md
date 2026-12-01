@@ -38,6 +38,28 @@ coverage, abstention when evidence is missing, and latency. Add semantic
 retrieval or reranking only if that evaluation shows plain BM25 missing
 relevant passages.
 
+## Retrieval behaviour
+
+Search is BM25 over passages, with three refinements added after a POWER
+session missed two documented rules (2026-12-01; regression tests in
+`tests/test_retrieval_regression.py`, on the exact deployed library):
+
+- **Term normalisation.** Simple plurals fold (`k-points` → `k-point`,
+  `meshes` → `mesh`), and hyphenated terms also match their joined form
+  (`KPOINTS` meets `k-points`). There is no other stemming.
+- **Headings count three times.** A passage's heading names its topic, so
+  `4. K-points` now outranks passages that only mention k-points.
+- **The best two results come back as full text,** not snippets. Before
+  this, the passage with the ENCUT rule ranked first, but its snippet showed
+  the passage's opening paragraph and the model never read the rule. Later
+  results are snippets of the best-matching window.
+
+Tool-loop behaviour: the prompt asks for one search per sub-topic and a
+re-search before claiming absence. If a final answer still says something is
+undocumented after library use, the runtime asks once for a targeted search
+before accepting the answer. Use `bmd_guest_broker.py --trace` to see each
+model action (tool request or answer) and gate call.
+
 ## Safety properties
 
 - The runtime reads the two library files only. There is no ingest, write or

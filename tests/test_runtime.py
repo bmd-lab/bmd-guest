@@ -129,6 +129,41 @@ class LoopTests(unittest.TestCase):
         self.assertIn("none configured", build_system_prompt("B", "@@EVIDENCE_ROOTS@@", []))
 
 
+class AbsenceRecheckTests(unittest.TestCase):
+    ABSENT = final("The general k-point rule is not documented in the library.")
+
+    def test_absence_claim_after_a_search_gets_one_targeted_recheck(self):
+        broker = FakeBroker([tool("reference_search", query="cutoff and k-points"), self.ABSENT,
+                             tool("reference_search", query="KPOINTS mesh density"), final("Rule found: ...")])
+        answer = run_session("q", broker, "SYSTEM", library=None, max_steps=8)
+        self.assertEqual(answer, "Rule found: ...")
+        texts = [m["content"] for m in broker.requests[-1]["messages"] if m["role"] == "user"]
+        self.assertEqual(sum(text == runtime.RECHECK for text in texts), 1)
+
+    def test_recheck_happens_at_most_once(self):
+        broker = FakeBroker([tool("reference_search", query="x"), self.ABSENT, self.ABSENT])
+        self.assertEqual(run_session("q", broker, "SYSTEM", max_steps=8), json.loads(self.ABSENT)["final"]["text"])
+
+    def test_no_recheck_without_library_use_or_without_an_absence_claim(self):
+        broker = FakeBroker([self.ABSENT])
+        run_session("q", broker, "SYSTEM", max_steps=8)
+        self.assertEqual(broker.ops(), ["chat"])
+        broker = FakeBroker([tool("reference_search", query="x"), final("ENCUT = ceil(1.3 x max ENMAX / 50 eV) x 50 eV")])
+        run_session("q", broker, "SYSTEM", max_steps=8)
+        self.assertEqual(broker.ops(), ["chat", "chat"])
+
+    def test_no_recheck_when_the_budget_is_spent(self):
+        broker = FakeBroker([tool("reference_search", query="x"), self.ABSENT])
+        self.assertIn("not documented", run_session("q", broker, "SYSTEM", max_steps=2))
+
+    def test_absence_phrases(self):
+        for text in ("is not documented", "not explicitly specified", "No information about k-points",
+                     "the methodology does not specify", "This is undocumented"):
+            self.assertTrue(runtime._ABSENCE.search(text), text)
+        for text in ("ENCUT is documented as ...", "the k-point mesh is specified by reciprocal density 64"):
+            self.assertFalse(runtime._ABSENCE.search(text), text)
+
+
 class MainTests(unittest.TestCase):
     def test_refuses_to_start_when_isolation_preflight_fails(self):
         out = io.StringIO()
