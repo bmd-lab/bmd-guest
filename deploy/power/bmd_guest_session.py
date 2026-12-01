@@ -46,6 +46,9 @@ _PARTICIPANT = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}\Z")
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 _VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?\Z")
 ADVICE_STATUS = "Guest-generated and unreviewed; not authoritative (AI_AGENTS.md A7.6)."
+COPY_NOTE = ("BMD Guest's own convenience copy, checked by BMD Guest on POWER. It does not verify your copy and "
+             "does not satisfy the requirement to use your own independently verified local copy "
+             "(templates/AGENTS.md; POLICY.md L8.4; AI_AGENTS.md A7.7).")
 
 
 class SessionError(Exception):
@@ -115,8 +118,10 @@ class Policy:
         self.files = dict(manifest["files"])
 
     def identity(self):
+        """Describes BMD Guest's copy only. Deliberately not called "policy"."""
         return {"repository": "bmd-lab/bmd-policy", "version": self.version, "status": self.status,
-                "manifest_digest": self.digest, "verified_by": "tools/verify_policy.py"}
+                "manifest_digest": self.digest, "checked_by_guest_with": "tools/verify_policy.py",
+                "note": COPY_NOTE}
 
     def text(self, name):
         """A policy file's text, re-hashed against the manifest as delivered."""
@@ -144,11 +149,20 @@ def onboard_text(policy, participant):
     parts = [
         "BMD Guest onboarding for participant %s" % participant,
         "",
-        "Policy: %s %s (%s), manifest %s, verified on POWER with %s." % (
-            identity["repository"], identity["version"], identity["status"], identity["manifest_digest"],
-            identity["verified_by"]),
-        "Your own verified local copy of bmd-policy is authoritative (POLICY.md L8.4). Compare this version and",
-        "manifest digest with it. The sections below are copied byte for byte from POLICY.md; no model wrote them.",
+        "STEP 0: VERIFY YOUR OWN LOCAL POLICY COPY. Nothing on this channel does that for you.",
+        "The policy must be read from your own local copy of bmd-lab/bmd-policy, verified by you in this session",
+        "(templates/AGENTS.md; POLICY.md L8.4; AI_AGENTS.md A7.7). Use the version and manifest digest pinned in",
+        "your project's AGENTS.md, never the values shown below:",
+        "  python3 <POLICY_PATH>/tools/verify_policy.py --root <POLICY_PATH> \\",
+        "      --expect-version <version pinned in AGENTS.md> --expect-manifest-digest <digest pinned in AGENTS.md>",
+        "If that fails, or you have no local copy, tell your researcher before doing consequential work.",
+        "",
+        "BMD Guest's convenience copy: %s %s (%s), manifest %s." % (
+            identity["repository"], identity["version"], identity["status"], identity["manifest_digest"]),
+        "BMD Guest checked only its own copy, on POWER, with %s. If this differs from your AGENTS.md pin, the pin" % (
+            identity["checked_by_guest_with"]),
+        "governs; tell your researcher. The sections below are copied byte for byte from BMD Guest's copy of",
+        "POLICY.md (no model wrote them). They are for reference during onboarding and do not replace your copy.",
         "",
         "===== BEGIN POLICY.md section L3 (verbatim) =====",
         integrity.rstrip() if integrity else "(Not present in this policy version.)",
@@ -163,12 +177,14 @@ def onboard_text(policy, participant):
         "  Files: " + ", ".join(sorted(policy.files)),
         "- Conversation: ssh bmd-guest ask < turn.json, where turn.json is",
         '  {"message": "<your message>", "conversation": <"conversation" from the previous reply, or []>}.',
-        '- In replies, "policy" is verified metadata and "advice" is BMD Guest (Gemma) output: unreviewed,',
-        "  not authoritative. Check its citations. BMD Compute remains the authority for its methodology.",
+        '- In replies, "guest_policy_copy" describes BMD Guest\'s copy only, and "advice" is BMD Guest (Gemma)',
+        "  output: unreviewed and not authoritative. Check its citations against your verified local copy.",
+        "  BMD Compute remains the authority for its methodology.",
         "- Do not send unpublished research data, structures or results through this channel (POLICY.md L7.16).",
         "- This channel grants no permissions (AI_AGENTS.md A4).",
         "",
-        "Start with an ask that says who you are, your project and the activity you intend (L9.2 item 2).",
+        "Then start with an ask that says who you are, your project, the activity you intend (L9.2 item 2), and",
+        "whether verification of your local policy copy succeeded (version and digest from your AGENTS.md).",
     ]
     return "\n".join(parts) + "\n"
 
@@ -223,7 +239,7 @@ def ask(policy, participant, request, broker, broker_config_path, serve_kwargs=N
         raise SessionError("guest_unavailable" if code == 1 else "guest_refused_to_start")
     updated = conversation + [{"role": "user", "content": message}, {"role": "assistant", "content": answer}]
     updated = _trim(updated, MAX_HISTORY_MESSAGES, MAX_HISTORY_CHARS)
-    return {"participant": participant, "policy": policy.identity(),
+    return {"participant": participant, "guest_policy_copy": policy.identity(),
             "advice": {"text": answer, "status": ADVICE_STATUS, "generated_by": "BMD Guest, " + config["model"]},
             "conversation": updated}
 
@@ -250,7 +266,7 @@ def run(word, participant, stdin, stdout, config_loader=load_config, policy_fact
         if word == "document":
             if set(request) != {"name"}:
                 raise SessionError("request_invalid")
-            reply = {"policy": policy.identity(), "name": request["name"],
+            reply = {"guest_policy_copy": policy.identity(), "name": request["name"],
                      "sha256_lf": policy.files.get(request["name"]), "text": policy.text(request["name"])}
         else:
             reply = ask(policy, participant, request, broker or _broker(), config["broker_config"], serve_kwargs)

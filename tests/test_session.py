@@ -123,6 +123,38 @@ class PolicyDeliveryTests(Fixture):
         self.assertIn(L9, text)
 
 
+class LocalCopyDistinctionTests(Fixture):
+    """Guest's copy must never stand in for the participant's own verified copy."""
+
+    def test_onboard_puts_local_verification_first_and_uses_the_agents_md_pin(self):
+        code, text = self.call("onboard")
+        self.assertTrue(text.split("\n")[2].startswith("STEP 0: VERIFY YOUR OWN LOCAL POLICY COPY"))
+        command = [line for line in text.splitlines() if "--expect-version" in line][0]
+        self.assertIn("<version pinned in AGENTS.md>", command)
+        self.assertIn("<digest pinned in AGENTS.md>", command)
+        self.assertNotIn(self.config["manifest_digest"], command)      # Guest's values are never the expectation
+        self.assertNotIn("0.2.0", command)
+        self.assertIn("do not replace your copy", " ".join(text.split()))
+        self.assertIn("the pin governs", " ".join(text.split()))
+        self.assertNotIn("verified on POWER", text)
+
+    def test_replies_label_guests_copy_and_never_call_it_the_policy(self):
+        code, text = self.call("document", json.dumps({"name": "POLICY.md"}))
+        reply = json.loads(text)
+        self.assertNotIn("policy", reply)
+        self.assertIn("does not satisfy", reply["guest_policy_copy"]["note"])
+        code, text = self.call("ask", json.dumps({"message": "hi"}), broker=FakeBroker())
+        reply = json.loads(text)
+        self.assertNotIn("policy", reply)
+        self.assertIn("independently verified local copy", reply["guest_policy_copy"]["note"])
+
+    def test_gemma_is_told_not_to_treat_the_copy_as_verification(self):
+        text = " ".join((ROOT / "prompts" / "onboarding.txt").read_text().split())
+        for phrase in ("convenience copy", "Never say or imply that it does",
+                       "ask whether they have verified their local copy", "you cannot check it"):
+            self.assertIn(phrase, text)
+
+
 class WordTests(Fixture):
     def test_only_three_words_and_a_configured_participant(self):
         for word in (None, "", "bash", "onboard;id", "ONBOARD", "ask ", "scp -t /", "internal-sftp", "policy"):
@@ -163,8 +195,8 @@ class AskTests(Fixture):
     def test_reply_separates_verified_policy_from_unreviewed_advice(self):
         code, reply, broker = self.ask({"message": "I am lee.codex; project electrides; activity onboarding."})
         self.assertEqual(code, 0)
-        self.assertEqual(set(reply), {"participant", "policy", "advice", "conversation"})
-        self.assertEqual(reply["policy"]["manifest_digest"], self.config["manifest_digest"])
+        self.assertEqual(set(reply), {"participant", "guest_policy_copy", "advice", "conversation"})
+        self.assertEqual(reply["guest_policy_copy"]["manifest_digest"], self.config["manifest_digest"])
         self.assertIn("not authoritative", reply["advice"]["status"])
         self.assertEqual(reply["advice"]["generated_by"], "BMD Guest, gemma-4-26b")
         self.assertEqual(reply["conversation"][-1], {"role": "assistant", "content": broker.answer})

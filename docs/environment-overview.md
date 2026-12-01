@@ -9,7 +9,7 @@ authoritative for its own methodology.
 
 | Component | What it is | Authoritative for | Source |
 | --- | --- | --- | --- |
-| **POWER** | TAU's PowerSLURM HPC cluster. Login nodes include `powerslurm-login` and `powerslurm-login2`. Accounts are resolved centrally (LDAP/SSSD) | The files that actually executed (INCAR, KPOINTS, POSCAR, POTCAR, OUTCAR, `vasprun.xml`, Custodian logs) and SLURM accounting are the authoritative record of a calculation | POLICY.md L1.3, L3.1; 2026-11-29 audit; 2026-12-01 S4 |
+| **POWER** | TAU's PowerSLURM HPC cluster. Login nodes include `powerslurm-login` and `powerslurm-login2`. Accounts are resolved centrally (LDAP/SSSD), for example `bmdguest`, UID 961275 | The files that actually executed (INCAR, KPOINTS, POSCAR, POTCAR, OUTCAR, `vasprun.xml`, Custodian logs) and SLURM accounting are the authoritative record of a calculation | POLICY.md L1.3, L3.1; 2026-11-29 audit; 2026-12-01 S4 |
 | **SLURM** | POWER's scheduler. Group calculations use the account `power-leeburton-users_v2`. BMD Guest's GPU job runs in partition `gpu-leeburton-pool` | Job state and accounting | POLICY.md L6.1; `slurm/bmd-llm.slurm` |
 | **BMD Compute** | The group's calculation service (`bmd-lab/bmd-compute`), with a browser interface and an authenticated machine API, running on the BMD VM (`host-bmd.tau.ac.il`). It prepares and submits VASP workflows on POWER as `bmdguest`, with a fixed account and partition | The group's standard computational methodology: Desired Outputs, stage settings, cutoffs, k-points, admission rules, resources and Custodian handling. Changes go through bmd-compute review | POLICY.md L2.1 (P1), L2.4, L2.10, A7.1; bmd-compute `docs/machine_api.md`, `docs/methodology.md` |
 | **BMD Run** | Command-line client for BMD Compute's machine API | Not a methodology authority | bmd-compute `docs/machine_api.md`; POLICY.md L6 |
@@ -43,8 +43,10 @@ authoritative for its own methodology.
   plans. It cannot prepare, submit, cancel or modify anything.
 - **How it is isolated:** the tool runtime runs in a bubblewrap sandbox with
   no network, no credentials and read-only files. Its only exits are the
-  model and the VM gate's three read-only words. This was tested on POWER on
-  2026-12-01 (escape probe passed). The policy still does not describe Guest
+  model and the VM gate's three read-only words. It was tested on
+  `powerslurm-login2` on 2026-12-01, at bmd-guest commit `61fe6da`: the escape
+  probe passed, and a reference-library question was answered. The VM gate is
+  not yet provisioned. The policy still does not describe Guest
   as compliant until the L7.15 mechanisms are verified (D-023 (9)); for
   example, the vLLM endpoint has no client authentication yet.
 - **How to reach it:** participants use a per-person, per-tool SSH key that
@@ -65,6 +67,10 @@ authoritative for its own methodology.
 | Project history and results | **[CONFIRM: project repositories, run records and bmd-store locations]** |
 
 ## Not yet confirmed
+
+These could probably be checked against bmd-help ("Working on the TAU
+Supercomputer") and the local bmd-compute checkout, which were not readable
+in this session.
 
 - **[CONFIRM]** The group storage layout under `/bmd` (seen: `/bmd/bmdguest`,
   `/bmd/shared`, per-user directories such as `/bmd/itay-yona`). Which

@@ -14,27 +14,48 @@ Codex's whole first prompt:
 > You are joining the BMD Lab. Run `ssh bmd-guest onboard` and follow its instructions.
 
 `onboard` prints, without any model involvement:
-- the policy version, the manifest digest and how they were verified;
+- **Step 0: verify your own local policy copy**, with the `verify_policy.py`
+  command filled in with the version and digest pinned in the participant's
+  `AGENTS.md`, never with BMD Guest's values;
+- the version and digest of BMD Guest's convenience copy, which BMD Guest
+  checked only for itself;
 - POLICY.md section L3 (research integrity) and section L9 (onboarding),
-  byte for byte;
+  byte for byte from that copy;
 - how to continue.
 
 After that the agent uses two more words:
 
 | Word | stdin | Reply |
 | --- | --- | --- |
-| `document` | `{"name": "POLICY.md"}` (any file in the manifest) | `{"policy", "name", "sha256_lf", "text"}`, where `text` is the file verbatim, re-hashed at delivery |
-| `ask` | `{"message": "...", "conversation": [...]}` | `{"participant", "policy", "advice", "conversation"}` |
+| `document` | `{"name": "POLICY.md"}` (any file in the manifest) | `{"guest_policy_copy", "name", "sha256_lf", "text"}`, where `text` is the file verbatim, re-hashed at delivery |
+| `ask` | `{"message": "...", "conversation": [...]}` | `{"participant", "guest_policy_copy", "advice", "conversation"}` |
 
-In an `ask` reply, `policy` is verified metadata. `advice` is Gemma's text,
+In an `ask` reply, `guest_policy_copy` describes BMD Guest's copy only. Its
+`note` says that it does not satisfy the requirement for the participant's
+own verified local copy. `advice` is Gemma's text,
 labelled "Guest-generated and unreviewed; not authoritative" (A7.6), with
 citations from the library. `conversation` is held by the client: send it
 back with the next message. It is bounded to 40 turns and 60,000 characters,
 and the oldest turns are dropped first. Nothing is stored on POWER.
 
-The participant's own verified local copy of `bmd-policy` stays
-authoritative (POLICY.md L8.4, A7.7). Codex already verifies it at session
-start through the `AGENTS.md` template.
+### Guest's copy is not the participant's verified copy
+
+The policy requires each agent to read the policy from its own local copy,
+verified in its session against the version and digest pinned in its
+`AGENTS.md` (templates/AGENTS.md; POLICY.md L8.4; AI_AGENTS.md A7.7). BMD
+Guest checks its own copy so that it doesn't serve altered text, but that
+check verifies nothing for the participant. The session keeps the two apart:
+
+- `onboard` starts with Step 0 (verify your own copy). The verification
+  command uses the participant's `AGENTS.md` pin, never BMD Guest's values.
+  If the two differ, the pin governs and the participant tells their
+  researcher.
+- Replies call it `guest_policy_copy` (not `policy`), with a note saying it
+  is a convenience copy.
+- Gemma is told never to say or imply that Guest's copy satisfies the
+  requirement. It asks early whether the participant has verified their copy,
+  and its final summary records what the participant reported, which it
+  cannot check.
 
 ## Safety properties
 
