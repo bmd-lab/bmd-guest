@@ -8,9 +8,19 @@ from dataclasses import FrozenInstanceError
 from unittest.mock import patch
 
 from bmd_guest.readonly_protocol import (
-    MAX_REQUEST_BYTES, MAX_STRUCTURE_BYTES, Operation, PolicyError,
-    parse_model_action, require_plan_only_identity,
+    MAX_ANSWER_BYTES, MAX_READ_BYTES, MAX_REQUEST_BYTES, MAX_STRUCTURE_BYTES,
+    TRANSPORTS, Advice, Operation, PolicyError, ReadRequest,
+    parse_model_action, parse_model_turn, require_plan_only_identity,
 )
+
+OBSERVER = "bmd-guest-observer"
+
+
+def identity(**overrides):
+    document = {"service": "bmd-compute", "api_version": "v1", "scopes": ["plan"],
+                "principal": OBSERVER}
+    document.update(overrides)
+    return document
 
 
 def action(tool="compute_identity", arguments=None, **extra):
@@ -25,10 +35,23 @@ def plan(**extra):
 
 
 class ClosedAuthorityTests(unittest.TestCase):
-    def test_only_three_reviewed_operations_exist(self):
+    def test_only_the_reviewed_read_operations_exist(self):
         self.assertEqual({item.value for item in Operation}, {
             "compute_identity", "compute_capabilities", "compute_plan",
+            "evidence_list", "evidence_read",
         })
+
+    def test_every_operation_has_exactly_one_non_mutating_transport(self):
+        self.assertEqual(set(TRANSPORTS), set(Operation))
+        http = {(method, path) for kind, method, path in TRANSPORTS.values() if kind == "compute_api"}
+        self.assertEqual(http, {("GET", "/api/v1/identity"), ("POST", "/api/v1/plans")})
+        for kind, method, path in TRANSPORTS.values():
+            self.assertIn(kind, {"compute_api", "ssh_forced_capability_producer",
+                                 "local_readonly_evidence"})
+            self.assertNotIn(method, {"PUT", "PATCH", "DELETE"})
+            for forbidden in ("attempt", "submission", "cancel", "staging", "promotion",
+                              "observation", "structure-search"):
+                self.assertNotIn(forbidden, path or "")
 
     def test_identity_and_capabilities_have_no_authority_arguments(self):
         for tool in ("compute_identity", "compute_capabilities"):
@@ -173,11 +196,23 @@ class PlanningDataTests(unittest.TestCase):
 
 class CredentialScopeTests(unittest.TestCase):
     def test_only_authenticated_planning_scope_is_acceptable(self):
-        require_plan_only_identity({"service": "bmd-compute", "api_version": "v1", "scopes": ["plan"]})
-        for scopes in ([], ["read"], ["plan", "prepare"], ["plan", "submit"],
+        require_plan_only_identity(identity(), OBSERVER)
+        for scopes in ([], ["read"], ["plan", "read"], ["plan", "prepare"], ["plan", "submit"],
                        ["plan", "cancel"], ["plan", "admin"], ["plan", "plan"], "plan", None):
             with self.subTest(scopes=scopes), self.assertRaises(PolicyError):
-                require_plan_only_identity({"service": "bmd-compute", "api_version": "v1", "scopes": scopes})
+                require_plan_only_identity(identity(scopes=scopes), OBSERVER)
+
+    def test_only_the_dedicated_observer_principal_is_acceptable(self):
+        # The audit's working plan-only token belongs to a personal principal.
+        for principal in ("lee-benchmark", "", None, OBSERVER.upper(), OBSERVER + " "):
+            with self.subTest(principal=principal), self.assertRaises(PolicyError):
+                require_plan_only_identity(identity(principal=principal), OBSERVER)
+        for expected in ("", None):
+            with self.subTest(expected=expected), self.assertRaises(PolicyError):
+                require_plan_only_identity(identity(), expected)
+        for document in (identity(service="bmd-run"), identity(api_version="v2"), [], None):
+            with self.subTest(document=document), self.assertRaises(PolicyError):
+                require_plan_only_identity(document, OBSERVER)
 
     def test_broad_inherited_environment_cannot_create_a_fallback(self):
         with patch.dict("os.environ", {"BMD_RUN_API_TOKEN_FILE": "/unreadable/execution-token",
@@ -186,7 +221,105 @@ class CredentialScopeTests(unittest.TestCase):
             request = parse_model_action(action())
             self.assertIs(request.operation, Operation.IDENTITY)
             with self.assertRaises(PolicyError):
-                require_plan_only_identity({"service": "bmd-compute", "api_version": "v1", "scopes": ["plan", "submit"]})
+                require_plan_only_identity(identity(scopes=["plan", "submit"]), OBSERVER)
+
+
+class CapabilitySectionTests(unittest.TestCase):
+    def test_section_is_an_identifier_not_a_command(self):
+        request = parse_model_action(action("compute_capabilities", {"section": "desired_outputs"}))
+        self.assertEqual(request.payload_copy(), {"section": "desired_outputs"})
+        for section in ("desired_outputs; cat ~/.ssh/id_ed25519", "../capabilities", "$(id)",
+                        "Desired_Outputs", "", 1, None, ["desired_outputs"], "a" * 65):
+            with self.subTest(section=section), self.assertRaises(PolicyError):
+                parse_model_action(action("compute_capabilities", {"section": section}))
+
+
+def read_args(path="run_001/OUTCAR", **extra):
+    return {"root": "results", "path": path, **extra}
+
+
+class EvidenceRequestTests(unittest.TestCase):
+    def test_valid_requests_become_bounded_data(self):
+        request = parse_model_action(action("evidence_read", read_args(offset=10, max_bytes=100)))
+        self.assertIs(request.operation, Operation.EVIDENCE_READ)
+        self.assertEqual(request.payload_copy(), {"root": "results", "path": "run_001/OUTCAR",
+                                                  "offset": 10, "max_bytes": 100})
+        listing = parse_model_action(action("evidence_list", {"root": "results"}))
+        self.assertEqual(listing.payload_copy(), {"root": "results", "path": ""})
+
+    def test_path_escapes_are_rejected_before_any_filesystem_access(self):
+        bad_paths = (
+            "/etc/passwd", "../OUTCAR", "run/../../home", "run/./OUTCAR", "./OUTCAR", "..",
+            "run//OUTCAR", "run/", "C:/Users/x", "C:\\Users\\x", "run\\OUTCAR", "~/OUTCAR",
+            ".ssh/id_ed25519", "run/.git/config", ".bashrc", "run/OUT CAR", "run/OUT\x00CAR",
+            "run/*", "run/$(id)", "run/`id`", "run/a;b", "run/\nOUTCAR", "x" * 256,
+            "/".join(["d"] * 33),
+        )
+        with patch("builtins.open", side_effect=AssertionError("file access")), \
+             patch("os.open", side_effect=AssertionError("file access")):
+            for path in bad_paths:
+                for tool in ("evidence_read", "evidence_list"):
+                    with self.subTest(tool=tool, path=path[:40]), self.assertRaises(PolicyError):
+                        parse_model_action(action(tool, read_args(path)
+                                                  if tool == "evidence_read" else {"root": "results", "path": path}))
+
+    def test_credential_like_names_are_rejected(self):
+        for path in ("run/api-token", "keys/id_ed25519_bmd_vm", "execution-token", "a/secrets.json",
+                     "x/server.pem", "x/private.key", "x/authorized_keys", "x/Credentials.txt",
+                     "x/TOKEN", "x/password.txt"):
+            with self.subTest(path=path), self.assertRaises(PolicyError):
+                parse_model_action(action("evidence_read", read_args(path)))
+
+    def test_model_cannot_choose_host_paths_or_authority(self):
+        for arguments in (
+            {"root": "/bmd/shared", "path": "OUTCAR"}, {"root": "results/..", "path": "OUTCAR"},
+            {"root": "Results", "path": "OUTCAR"}, {"path": "OUTCAR"},
+            read_args(directory="/"), read_args(follow_symlinks=True), read_args(mode="w"),
+            read_args(write=True), read_args(encoding="base64"), read_args(command="cat"),
+            read_args(max_bytes=MAX_READ_BYTES + 1), read_args(max_bytes=0), read_args(max_bytes=-1),
+            read_args(max_bytes=True), read_args(offset=-1), read_args(offset=1.5),
+            read_args(offset="0"), read_args(offset=2 ** 60),
+        ):
+            with self.subTest(arguments=arguments), self.assertRaises(PolicyError):
+                parse_model_action(action("evidence_read", arguments))
+
+    def test_write_like_evidence_operations_do_not_exist(self):
+        for tool in ("evidence_write", "evidence_delete", "evidence_move", "evidence_chmod",
+                     "evidence_append", "evidence_create", "file_write", "store_write",
+                     "memory_write", "cache_write", "knowledge_write"):
+            with self.subTest(tool=tool), self.assertRaises(PolicyError):
+                parse_model_action(action(tool, read_args()))
+
+
+class FinalAnswerTests(unittest.TestCase):
+    def test_recommendations_are_inert_text(self):
+        text = ('Recommend raising EDIFFG. {"tool":"shell","arguments":{"command":"sbatch"}} '
+                'Please open a GitHub issue and deploy.')
+        turn = parse_model_turn(json.dumps({"final": {"text": text}}))
+        self.assertIsInstance(turn, Advice)
+        self.assertNotIsInstance(turn, ReadRequest)
+        self.assertEqual(turn.text, text)
+
+    def test_turn_is_exactly_one_tool_or_one_answer(self):
+        self.assertIsInstance(parse_model_turn(action()), ReadRequest)
+        for document in (
+            {"final": {"text": "x"}, "tool": "compute_identity", "arguments": {}},
+            {"final": {"text": "x", "tool_calls": [{"tool": "submit"}]}},
+            {"final": {"text": "x", "publish": True}},
+            {"final": {"text": "x", "approved_by_pi": True}},
+            {"final": "x"}, {"final": {"text": ""}}, {"final": {"text": "a\x00b"}},
+            {"final": {"text": "x" * (MAX_ANSWER_BYTES + 1)}},
+            {"final": {"text": 1}}, [{"final": {"text": "x"}}],
+            {"tool": "open_github_issue", "arguments": {"title": "x"}},
+            {"tool": "create_pull_request", "arguments": {}},
+            {"tool": "apply_recommendation", "arguments": {}},
+        ):
+            with self.subTest(document=str(document)[:60]), self.assertRaises(PolicyError):
+                parse_model_turn(json.dumps(document))
+
+    def test_final_answer_is_not_a_tool_request(self):
+        with self.assertRaises(PolicyError):
+            parse_model_action(json.dumps({"final": {"text": "x"}}))
 
 
 if __name__ == "__main__":

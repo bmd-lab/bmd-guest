@@ -13,11 +13,13 @@ enforcement boundary.
 
 ## Status of this review branch
 
-This branch is **not a runnable integration**. It introduces an inert action
-protocol and offline adversarial tests. There is no model client, network
-transport, SSH executor, credential loader, filesystem reader, service unit or
-deployment entrypoint. Existing inference launch files and the saved prompt are
-unchanged.
+This branch is **not a runnable integration**. It contains an inert action
+protocol, a contained read-only evidence reader, a fail-closed runtime
+preflight, a static no-mutation guard and offline adversarial tests. There is
+no model client, network transport, SSH executor, credential loader, service
+unit or deployment entrypoint. Existing inference launch files and the saved
+prompt are unchanged. The exact infrastructure an operator must provision and
+verify is in `docs/infrastructure-requirements.md`.
 
 The tests establish properties of protocol validation only. They do not prove
 that a real deployment is isolated. Deployment remains blocked until the
@@ -78,17 +80,37 @@ or authentication protections to make a test succeed.
 
 ## Initial protocol
 
-The inert parser accepts only:
+The inert parser accepts exactly one tool request or one final answer per turn:
 
-- `compute_identity` with no authority arguments;
-- `compute_capabilities` with no authority arguments;
+- `compute_identity` with no arguments;
+- `compute_capabilities` with an optional `section` identifier, which only
+  filters the producer's JSON on the client; the forced SSH command takes no
+  arguments;
 - `compute_plan` with structure text, a Desired Output identifier and optional
-  resource overrides.
+  resource overrides;
+- `evidence_list` / `evidence_read` with an operator-configured root alias and
+  a relative path of plain segments: no absolute paths, `..`, hidden files,
+  credential-like names, links or write options, and reads bounded to 256 KiB;
+- `{"final": {"text": ...}}`, an inert answer. Recommendations are text only.
+  No tool exists to publish an issue or PR, apply a change, write memory or
+  delegate to another agent.
+
+`TRANSPORTS` binds each operation to its only permitted transport. The Compute
+HTTP surface is exactly `GET /api/v1/identity` and `POST /api/v1/plans`.
+Compute's `read` scope is excluded: its structure-search observation route
+contacts POWER and writes records, and attempt reads are owner-only. The API
+identity must be exactly `["plan"]` for the configured dedicated observer
+principal.
 
 The parser returns immutable data, not an executable command. It does not grant
-permissions. Custom workflows and evidence-reading tools are not yet exposed;
-their addition requires explicit review of request shapes and the real access
-boundary.
+permissions. `bmd_guest.evidence` re-validates every path, walks components
+with `O_NOFOLLOW` from an operator-configured root, opens only regular files
+`O_RDONLY`, and contains no write code. `bmd_guest.preflight` refuses
+activation when any audited broad-authority condition is detectable. Passing
+it is not isolation evidence. `tests/test_no_mutation_capability.py` fails the
+build if write, exec, network or dynamic-code primitives are added to the
+package. Custom workflows remain unexposed; adding them, or any new operation,
+requires explicit review of request shapes and the real access boundary.
 
 Compute remains authoritative for every scientific choice, admission rule,
 cutoff, convergence exception and Custodian configuration. A valid request is

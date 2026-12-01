@@ -12,16 +12,32 @@ import re
 from dataclasses import dataclass
 from enum import Enum
 from types import MappingProxyType
-from typing import Any, Mapping
+from typing import Any, Mapping, Union
 
 
 MAX_REQUEST_BYTES = 3 * 1024 * 1024
 MAX_STRUCTURE_BYTES = 2 * 1024 * 1024
+MAX_ANSWER_BYTES = 64 * 1024
+MAX_PATH_BYTES = 4096
+MAX_PATH_SEGMENTS = 32
+MAX_READ_BYTES = 256 * 1024
+DEFAULT_READ_BYTES = 64 * 1024
+MAX_OFFSET = 2 ** 53
 MAX_DEPTH = 12
 MAX_NODES = 1000
 _IDENTIFIER = re.compile(r"[a-z][a-z0-9_]{0,63}\Z")
 _QUEUE = re.compile(r"[A-Za-z0-9_.-]{1,64}\Z")
 _WALLTIME = re.compile(r"[0-9]{1,4}:[0-5][0-9]:[0-5][0-9]\Z")
+# One path segment: no separator, no leading dot (so no ".", "..", or hidden
+# files such as .ssh, .git, .netrc), no shell or glob metacharacters.
+_SEGMENT = re.compile(r"[A-Za-z0-9_+=,@-][A-Za-z0-9._+=,@-]{0,254}\Z")
+# Defence in depth only: the OS sandbox must make credentials unreachable.
+# Matched case-insensitively against every segment.
+_SENSITIVE_NAME_PARTS = (
+    "token", "secret", "credential", "passw", "netrc", "authorized_keys",
+    "known_hosts", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519",
+    ".pem", ".key", ".p12", ".pfx", ".kdbx", ".gpg", ".asc",
+)
 
 
 class PolicyError(ValueError):
@@ -32,11 +48,29 @@ class Operation(Enum):
     IDENTITY = "compute_identity"
     CAPABILITIES = "compute_capabilities"
     PLAN = "compute_plan"
+    EVIDENCE_LIST = "evidence_list"
+    EVIDENCE_READ = "evidence_read"
 
 
 # This is a data catalogue, not an executor or an authority grant. There is no
 # general HTTP/SSH operation and no model-provided URL, command or credential.
 _OPERATIONS = MappingProxyType({operation.value: operation for operation in Operation})
+
+# The only transport each operation may ever use. A future executor must map
+# operations through this table and nothing else. HTTP routes are literal: no
+# attempt, prepare, submit, cancel, observation or browser route is reachable,
+# and Compute's `read` scope is deliberately not used (its observation route
+# writes records and contacts POWER). The capability producer is a forced SSH
+# command that takes no arguments; the model's optional `section` only filters
+# the returned JSON client-side. Evidence is read through the local contained
+# reader from operator-configured read-only roots.
+TRANSPORTS = MappingProxyType({
+    Operation.IDENTITY: ("compute_api", "GET", "/api/v1/identity"),
+    Operation.PLAN: ("compute_api", "POST", "/api/v1/plans"),
+    Operation.CAPABILITIES: ("ssh_forced_capability_producer", None, None),
+    Operation.EVIDENCE_LIST: ("local_readonly_evidence", None, None),
+    Operation.EVIDENCE_READ: ("local_readonly_evidence", None, None),
+})
 
 
 def _freeze(value: Any) -> Any:
@@ -63,6 +97,14 @@ class ReadRequest:
     def payload_copy(self) -> dict:
         """Return plain data for a separately reviewed executor, never code."""
         return _thaw(self.payload)
+
+
+@dataclass(frozen=True)
+class Advice:
+    """A final answer. It is conversation text only: nothing dispatches it,
+    publishes it, opens an issue or PR, or applies a recommendation."""
+
+    text: str
 
 
 def _pairs(pairs):
@@ -112,6 +154,49 @@ def _object(value, required, optional=()):
         raise PolicyError("Missing or unapproved field.")
 
 
+def _identifier(value, message):
+    if type(value) is not str or _IDENTIFIER.fullmatch(value) is None:
+        raise PolicyError(message)
+    return value
+
+
+def _bounded_int(value, low, high, message):
+    if type(value) is not int or not low <= value <= high:
+        raise PolicyError(message)
+    return value
+
+
+def is_sensitive_name(name: str) -> bool:
+    lowered = name.lower()
+    return any(part in lowered for part in _SENSITIVE_NAME_PARTS)
+
+
+def validate_relative_path(path: Any, allow_empty: bool = False) -> tuple:
+    """Return the path's segments, or fail. Never touches the filesystem.
+
+    Only relative POSIX paths of plain segments are accepted: no absolute
+    paths, drive letters, backslashes, "." or "..", hidden files, NUL, empty
+    segments or names that look like credentials.
+    """
+    if type(path) is not str:
+        raise PolicyError("Invalid evidence path.")
+    if path == "":
+        if allow_empty:
+            return ()
+        raise PolicyError("Invalid evidence path.")
+    if len(path.encode("utf-8", "surrogatepass")) > MAX_PATH_BYTES:
+        raise PolicyError("Evidence path exceeds the size limit.")
+    segments = path.split("/")
+    if len(segments) > MAX_PATH_SEGMENTS:
+        raise PolicyError("Evidence path is too deep.")
+    for segment in segments:
+        if _SEGMENT.fullmatch(segment) is None:
+            raise PolicyError("Invalid evidence path.")
+        if is_sensitive_name(segment):
+            raise PolicyError("Evidence path is not permitted.")
+    return tuple(segments)
+
+
 def _plan(arguments):
     # Shape/size checks only. Compute owns workflow availability, resource limits
     # and every scientific choice. Custom workflows are deliberately not exposed
@@ -126,9 +211,7 @@ def _plan(arguments):
         raise PolicyError("Invalid structure text.")
     if len(text.encode("utf-8")) > MAX_STRUCTURE_BYTES:
         raise PolicyError("Structure exceeds the size limit.")
-    desired = arguments["desired_output"]
-    if type(desired) is not str or _IDENTIFIER.fullmatch(desired) is None:
-        raise PolicyError("Invalid Desired Output identifier.")
+    desired = _identifier(arguments["desired_output"], "Invalid Desired Output identifier.")
     resources = arguments.get("resources", {})
     _object(resources, (), ("cpus", "memory_gb", "walltime", "queue"))
     for key in ("cpus", "memory_gb"):
@@ -153,8 +236,45 @@ def _plan(arguments):
     return payload
 
 
-def parse_model_action(raw: str) -> ReadRequest:
-    """Validate JSON data. Never interpret model text as code or a command."""
+def _no_arguments(arguments):
+    _object(arguments, ())
+    return {}
+
+
+def _capabilities(arguments):
+    _object(arguments, (), ("section",))
+    if "section" in arguments:
+        return {"section": _identifier(arguments["section"], "Invalid capability section.")}
+    return {}
+
+
+def _evidence_list(arguments):
+    _object(arguments, ("root",), ("path",))
+    root = _identifier(arguments["root"], "Invalid evidence root.")
+    segments = validate_relative_path(arguments.get("path", ""), allow_empty=True)
+    return {"root": root, "path": "/".join(segments)}
+
+
+def _evidence_read(arguments):
+    _object(arguments, ("root", "path"), ("offset", "max_bytes"))
+    root = _identifier(arguments["root"], "Invalid evidence root.")
+    segments = validate_relative_path(arguments["path"])
+    offset = _bounded_int(arguments.get("offset", 0), 0, MAX_OFFSET, "Invalid read offset.")
+    size = _bounded_int(arguments.get("max_bytes", DEFAULT_READ_BYTES), 1, MAX_READ_BYTES,
+                        "Invalid read size.")
+    return {"root": root, "path": "/".join(segments), "offset": offset, "max_bytes": size}
+
+
+_PARSERS = MappingProxyType({
+    Operation.IDENTITY: _no_arguments,
+    Operation.CAPABILITIES: _capabilities,
+    Operation.PLAN: _plan,
+    Operation.EVIDENCE_LIST: _evidence_list,
+    Operation.EVIDENCE_READ: _evidence_read,
+})
+
+
+def _decode(raw):
     if type(raw) is not str:
         raise PolicyError("Expected JSON text.")
     try:
@@ -163,36 +283,74 @@ def parse_model_action(raw: str) -> ReadRequest:
         raise PolicyError("Invalid Unicode.") from None
     if encoded_size > MAX_REQUEST_BYTES:
         raise PolicyError("Tool request exceeds the size limit.")
+    document = json.loads(
+        raw, object_pairs_hook=_pairs, parse_int=_integer,
+        parse_float=_float, parse_constant=_constant,
+    )
+    _bounded_tree(document)
+    return document
+
+
+def _tool_request(document):
+    _object(document, ("tool", "arguments"))
+    name = document["tool"]
+    if type(name) is not str or name not in _OPERATIONS:
+        raise PolicyError("Operation is not exposed.")
+    operation = _OPERATIONS[name]
+    return ReadRequest(operation, _freeze(_PARSERS[operation](document["arguments"])))
+
+
+def _advice(document):
+    _object(document, ("final",))
+    final = document["final"]
+    _object(final, ("text",))
+    text = final["text"]
+    if type(text) is not str or not text.strip() or "\x00" in text:
+        raise PolicyError("Invalid final answer.")
+    if len(text.encode("utf-8")) > MAX_ANSWER_BYTES:
+        raise PolicyError("Final answer exceeds the size limit.")
+    return Advice(text)
+
+
+def _guarded(function, raw):
     try:
-        document = json.loads(
-            raw, object_pairs_hook=_pairs, parse_int=_integer,
-            parse_float=_float, parse_constant=_constant,
-        )
-        _bounded_tree(document)
-        _object(document, ("tool", "arguments"))
-        name = document["tool"]
-        if type(name) is not str or name not in _OPERATIONS:
-            raise PolicyError("Operation is not exposed.")
-        operation = _OPERATIONS[name]
-        if operation is Operation.PLAN:
-            payload = _plan(document["arguments"])
-        else:
-            _object(document["arguments"], ())
-            payload = {}
-        return ReadRequest(operation, _freeze(payload))
+        return function(_decode(raw))
     except PolicyError:
         raise
     except (ValueError, TypeError, UnicodeError, RecursionError, OverflowError):
         raise PolicyError("Invalid tool request.") from None
 
 
-def require_plan_only_identity(identity: dict) -> None:
+def parse_model_action(raw: str) -> ReadRequest:
+    """Validate JSON data. Never interpret model text as code or a command."""
+    return _guarded(_tool_request, raw)
+
+
+def parse_model_turn(raw: str) -> Union[ReadRequest, Advice]:
+    """Accept exactly one tool request or one final answer, never both.
+
+    A final answer is inert text. Tool syntax inside it is not parsed or run.
+    """
+    def classify(document):
+        if type(document) is dict and set(document) == {"final"}:
+            return _advice(document)
+        return _tool_request(document)
+    return _guarded(classify, raw)
+
+
+def require_plan_only_identity(identity: dict, expected_principal: str) -> None:
     """Check an authenticated server response; this never reads credentials.
 
     The future transport must actually authenticate and verify the response.
-    A model-supplied identity document is never an attestation.
+    A model-supplied identity document is never an attestation. The principal
+    is the operator-configured dedicated observer principal, so that a shared
+    or personal planning token is not silently accepted.
     """
+    if type(expected_principal) is not str or not expected_principal:
+        raise PolicyError("An expected principal must be configured.")
     if type(identity) is not dict or identity.get("service") != "bmd-compute":
         raise PolicyError("Unexpected service identity.")
     if identity.get("api_version") != "v1" or identity.get("scopes") != ["plan"]:
         raise PolicyError("An exactly planning-only identity is required.")
+    if identity.get("principal") != expected_principal:
+        raise PolicyError("Unexpected API principal.")
