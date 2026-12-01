@@ -1,360 +1,232 @@
-# Infrastructure requirements for read-only activation
+# Infrastructure requirements for read-only activation (minimal architecture)
 
-Status: **specification for operator implementation. Nothing here is
-provisioned.** Activation stays blocked until every item below has been
-implemented by an authorized operator, verified with the listed checks, and
-approved by the PI. The repository-side controls (closed protocol, contained
-evidence reader, fail-closed preflight, static no-mutation guard) are defence
-in depth. They are not the boundary.
+Status: **specification. Nothing here is provisioned.** Activation stays
+blocked until the essential items are implemented, verified with the
+acceptance checks in §5 and approved by the PI. The repository-side controls
+(closed protocol, VM gate, contained evidence reader, fail-closed preflight,
+static no-mutation guard) are defence in depth. They are not the boundary.
 
-Values in `<ANGLE_BRACKETS>` must be filled in by the operator from the live
-systems. This document does not claim that any path, account, package or
-sudo right exists.
+This version replaces the earlier gateway-based design. It uses only
+accounts and rights that already exist: `bmdguest` on POWER, and `leeburton`
+on the VM with its own `authorized_keys` and Compute token store. No new
+account, gateway, tunnel or root change is required, as long as the read-only
+checks in §4 confirm the assumptions. `<ANGLE_BRACKETS>` are values to fill
+in from those checks.
 
-## 1. Target capability set
+## 1. Architecture
 
-| Gemma may | Through | Enforced by |
-| --- | --- | --- |
-| See Compute identity | `GET /api/v1/identity` | Gateway route allowlist (R4), plan-only token (R2) |
-| Request a non-submitting plan | `POST /api/v1/plans` | Gateway route allowlist (R4), plan-only token (R2) |
-| Retrieve the capability contract | Forced SSH command, no arguments | sshd forced command + `restrict` (R3) |
-| Inspect results | Contained reader on read-only mounts | Sandbox read-only binds (R1, R5) |
-| Recommend | Final answer text only | No write/publish tool exists anywhere |
-
-Everything else, including attempts, prepare, submit, cancel, structure-search
-routes, observations, browser routes, shell, Git, GitHub, BMD Store and
-filesystem writes, must be unreachable at the OS, SSH or network layer, not
-only refused by the client.
-
-### Why Compute's `read` scope is excluded
-
-`POST /api/v1/structure-search-attempts/{id}/observations` needs only `read`,
-but it opens an SSH session to POWER and writes observation files and attempt
-monitoring state (`docs/machine_api.md`, step 4D-4). `GET /api/v1/attempts/{id}`
-is also owner-only, so a dedicated observer principal could not read the
-group's attempts anyway. The observer token therefore has exactly `["plan"]`,
-and `require_plan_only_identity` rejects `["plan", "read"]`. Results are
-inspected from files (R5), not through attempt routes.
-
-## 2. Required changes
-
-Each item lists the audit finding it closes, how to implement it, how to
-verify it, and how to roll it back. Take a timestamped backup of every file
-before you change it (§4).
-
-### R1. Runtime sandbox and identity
-
-*Closes:* `execution_credential_readable_by_same_uid`,
-`unrestricted_vm_ssh_key_readable_by_same_uid`, writable `/bmd/shared` and
-`/bmd/itay-yona`.
-
-Required: run the BMD Guest client (never the vLLM job) inside a bubblewrap
-sandbox on a POWER login/client host. Strongly recommended as well: run it as
-a dedicated account `bmd-observer` with no group membership that grants write
-access to `/bmd`. Request that account from the HPC administrators. If they
-can't provide it, the sandbox under `bmdguest` is the minimum, because
-bubblewrap hides every path that isn't bound in.
-
-First confirm unprivileged sandboxes work. This is harmless:
-
-```sh
-bwrap --ro-bind / / --unshare-user --unshare-pid --die-with-parent true && echo usable
+```
+POWER login node, bmdguest
+└─ bubblewrap sandbox (E3): read-only binds, no $HOME/.ssh/tokens, no_new_privs
+   └─ BMD Guest runtime
+      ├─ vLLM chat endpoint (GPU node :8000), model text only
+      ├─ local evidence reader → /evidence/<alias> (read-only binds)
+      └─ ssh -T -i gate_ed25519 leeburton@<VM> <word>
+           │  sshd: restrict,command=<gate>,from=<POWER IPs>   (E2)
+           ▼
+VM, leeburton: deploy/vm/bmd_guest_gate.py
+   identity     → GET  127.0.0.1:8000/api/v1/identity   (plan-only observer token, stays on the VM)
+   plan         → POST 127.0.0.1:8000/api/v1/plans
+   capabilities → <COMPUTE_PYTHON> -B -E -s -m backend.calculations.capabilities
 ```
 
-If that fails, stop and report. Do not substitute a weaker mechanism.
+What makes it read-only:
 
-Launcher (owned by the operator, not writable by the runtime identity):
+- **No network path to anything that changes state.** The gate key can't
+  forward ports (`restrict`). After E1 the Compute listener isn't reachable
+  from the network. The runtime holds no Compute token at all.
+- **No credential that can do more.** The observer token is exactly
+  `["plan"]`, and the gate checks that before every call. The sandbox hides
+  `bmdguest`'s execution token and `id_ed25519_bmd_vm`.
+- **No writable filesystem.** Evidence is bind-mounted read-only, and nothing
+  else the runtime can see is writable research data.
+
+Compute's `read` scope is excluded, because `POST
+/api/v1/structure-search-attempts/{id}/observations` uses `read` but contacts
+POWER and writes records. Plans are pure computation (`POST /api/v1/plans`
+calls the planner and returns; nothing is recorded).
+
+## 2. Finding that changes priorities: unauthenticated browser submission
+
+In the BMD Compute source at the deployed commit (`caed4eff`, `main.py`), the
+browser routes `/build-workflow`, `/prepare-remote` and `/submit` are plain
+form handlers. They have no authentication and no loopback check: the signed
+`submission_identity_token` they need is issued by the server to whoever
+calls `/build-workflow`. The service runs `uvicorn main:app --host 0.0.0.0
+--port 8000`, and on 2026-11-22 `http://host-bmd.tau.ac.il:8000/openapi.json`
+was reachable from the cluster. If P2 below confirms the browser routes are
+reachable from POWER, then any host that can reach the VM could probably
+prepare and submit calculations without logging in. This applies to every
+user and process on that network, not only Gemma, and it's the first thing to
+fix (E1).
+
+## 3. Essential vs optional
+
+| ID | Requirement | Closes | Who / rights | Changes something live? |
+| --- | --- | --- | --- | --- |
+| **E1** | Compute listens on `127.0.0.1` only | Unauthenticated browser prepare/submit from the network; runtime reach to browser routes | You, as `leeburton` (restart with `--host 127.0.0.1`) | **Yes, needs your approval.** Browser users then use `ssh -L` |
+| **E2** | VM gate + one forced-command key + plan-only observer token | Unrestricted key, general tunnel, token on POWER, reverse forwards | You, as `leeburton` (own `authorized_keys`, own token store) | **Yes, needs your approval.** Adds a key line and a token entry; nothing existing changes |
+| **E3** | Bubblewrap sandbox for the runtime under `bmdguest` | Execution token and VM key readable by same UID; writable `/bmd/shared`, `/bmd/itay-yona` | You, as `bmdguest`, if unprivileged user namespaces work (P1) | No. New launcher only |
+| **E4** | Protect `main` on `bmd-lab/bmd-guest` (PR + your approval + `offline-tests` check) | `main_protected: false` | You, in GitHub settings | GitHub setting only |
+| O1 | vLLM `--api-key` from a 0400 file | Anyone on the cluster can use the GPU endpoint | You (launcher PR) | Yes, separate PR |
+| O2 | Dedicated `bmd-observer` (POWER) / VM accounts | Same-UID exposure if the sandbox were misconfigured | HPC admins / VM root | Yes |
+| O3 | Add `from=` and `restrict` to the existing `id_ed25519_bmd_vm` line | That key's unrestricted shell on the VM | You | Yes, may affect existing workflows |
+| O4 | Gate audit log (append-only, outside the runtime's reach) | After-the-fact review | You | Small gate change |
+| O5 | Host firewall on the VM | Belt and braces for E1 | VM root | Yes |
+
+If P1 shows bubblewrap can't run, E3 can't be done without new rights, and
+O2 (a dedicated POWER account from the administrators) becomes essential.
+
+### E1. Bind Compute to loopback
+
+Change only the launch command: `--host 0.0.0.0` → `--host 127.0.0.1`. How the
+service starts (a systemd user unit, tmux, cron or a script) comes from V2.
+BMD Run and Codex's earlier probes already reach the API through an SSH tunnel
+to `127.0.0.1:8000`, so they're unaffected. Browser users run `ssh -N -L
+8000:127.0.0.1:8000 leeburton@<VM>` and open `http://127.0.0.1:8000`. If
+others need browser access without SSH, that requires O5 or an authenticated
+proxy. That's a separate decision.
+
+*Rollback:* restart with the previous command, recorded from V2.
+
+### E2. Gate, key and observer token
+
+On the VM, as `leeburton`:
+
+1. Create the token. This command prints it once and writes nothing:
+   `cd <COMPUTE_CHECKOUT> && <COMPUTE_PYTHON> -m compute_api.tokens --principal bmd-guest-observer --scope plan`.
+   Save the token as `~/.config/bmd-guest/observer-plan-token` (directory
+   0700, file 0600). Add the printed entry to the store from V4, keeping its
+   mode, and check the JSON before saving. Leave `lee-benchmark` and all other
+   entries untouched.
+2. Install `deploy/vm/bmd_guest_gate.py` from the approved commit at
+   `~/bmd-guest-gate/bmd_guest_gate.py` (0755, owned by `leeburton`). Write
+   `~/.config/bmd-guest/gate.json` (0600):
+   `{"compute_checkout": "<COMPUTE_CHECKOUT>", "compute_python": "<COMPUTE_PYTHON>", "token_file": "<HOME>/.config/bmd-guest/observer-plan-token", "expected_principal": "bmd-guest-observer"}`.
+   The checkout and Python must be what the running service uses (V2).
+3. On POWER, as `bmdguest`: `install -d -m 700 <GATE_DIR>` and
+   `ssh-keygen -t ed25519 -N '' -C bmd-guest-gate -f <GATE_DIR>/gate_ed25519`.
+   Pin the VM host key in `<GATE_DIR>/known_hosts`. Copy the VM's entry from
+   `~/.ssh/known_hosts` rather than trusting it on first use.
+4. Append one line to the VM's `~/.ssh/authorized_keys` (back up the file
+   first):
+   `restrict,command="/usr/bin/python3 -I <HOME>/bmd-guest-gate/bmd_guest_gate.py",from="<POWER_IPS>" ssh-ed25519 <PUBKEY> bmd-guest-gate`
+
+The runtime calls `ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o
+StrictHostKeyChecking=yes -o UserKnownHostsFile=<GATE_DIR>/known_hosts -o
+ClearAllForwardings=yes -i <GATE_DIR>/gate_ed25519 leeburton@<VM> <word>`,
+with the plan JSON on stdin for `plan`.
+
+The gate runs as `leeburton`, so it's the trust point. Keep it unmodified from
+the reviewed commit and record its SHA-256 at install.
+
+*Rollback:* delete the `authorized_keys` line (or restore the backup), set the
+observer entry to `"enabled": false`, and delete the gate directory, its
+config and the POWER key pair.
+
+### E3. Sandbox
 
 ```sh
-exec bwrap \
-  --unshare-user --unshare-pid --unshare-ipc --unshare-uts --unshare-cgroup-try \
+exec bwrap --unshare-user --unshare-pid --unshare-ipc --unshare-uts \
   --die-with-parent --new-session --cap-drop ALL \
   --clearenv --setenv PATH /usr/bin:/bin --setenv HOME /home/observer \
   --setenv PYTHONNOUSERSITE 1 --setenv PYTHONDONTWRITEBYTECODE 1 \
-  --ro-bind /usr /usr --ro-bind /lib /lib --ro-bind /lib64 /lib64 --ro-bind /etc/ssl /etc/ssl \
-  --ro-bind /etc/resolv.conf /etc/resolv.conf --ro-bind /etc/passwd /etc/passwd \
+  --ro-bind /usr /usr --ro-bind /lib /lib --ro-bind /lib64 /lib64 --ro-bind /etc /etc \
   --ro-bind <RUNTIME_ENV> /opt/env \
   --ro-bind <BMD_GUEST_CHECKOUT_AT_APPROVED_COMMIT> /opt/bmd-guest \
-  --ro-bind <OBSERVER_SECRETS_DIR> /run/observer \
-  --ro-bind <APPROVED_RESULTS_DIR_1> /evidence/<alias_1> \
-  --ro-bind <APPROVED_RESULTS_DIR_2> /evidence/<alias_2> \
-  --ro-bind <SSH_KNOWN_HOSTS_FOR_VM> /home/observer/.ssh/known_hosts \
-  --tmpfs /tmp --tmpfs /home/observer/work --proc /proc --dev /dev \
+  --ro-bind <GATE_DIR> /home/observer/gate \
+  --ro-bind <RESULTS_DIR> /evidence/<alias> \
+  --tmpfs /tmp --proc /proc --dev /dev \
   /opt/env/bin/python -I -m <FUTURE_RUNTIME_ENTRYPOINT>
 ```
 
-Rules:
+Never bind the `bmdguest` home directory, `~/.ssh`, the BMD Run token
+directory, all of `/bmd`, or any agent or service socket. Inside the sandbox,
+`bmd_guest.preflight.require_isolation` must pass. It must list the execution
+token and `id_ed25519_bmd_vm` as `credential_paths`, the evidence binds as
+`evidence_roots`, and `/bmd/shared` and `/bmd/itay-yona` as `protected_paths`.
+Run outside the sandbox, the same check must **fail**.
 
-- Never bind `$HOME` of `bmdguest` or `leeburton`, `~/.ssh`, the BMD Run token
-  directory, `/bmd` as a whole, or any socket (`SSH_AUTH_SOCK`, Docker/Podman,
-  SLURM `munge`).
-- `--clearenv` removes the inherited `BMD_RUN_API_TOKEN_FILE` default that
-  points at `execution-token` (finding F5).
-- `--die-with-parent --new-session --cap-drop ALL` and bubblewrap's own
-  `PR_SET_NO_NEW_PRIVS` give `NoNewPrivs: 1`, which preflight requires.
-- The network namespace is shared because the runtime must reach vLLM and the
-  VM. R3, R4 and R6 restrict what the network can do.
+*Rollback:* stop the runtime and remove the launcher.
 
-*Verify:* run `bmd_guest.preflight.require_isolation` inside the sandbox with
-the real paths (§3, V1), then the OS canary checks (V2).
+### E4. GitHub
 
-*Rollback:* stop the runtime process and remove the launcher. There is no
-change to existing accounts, files or services. If `bmd-observer` was created,
-lock it (`usermod -L`, `chage -E 0`) and ask the administrators to remove it.
+Set up a ruleset on `main`: require a pull request, one approving code-owner
+review (yours), the `offline-tests` check (`.github/workflows/tests.yml`), no
+force-push or deletion, and apply the rules to administrators too. The runtime
+has no GitHub credential.
 
-### R2. Plan-only API credential for a dedicated principal
+## 4. Read-only checks to run now
 
-*Closes:* reuse of the personal `lee-benchmark` principal, and the inherited
-execution-token default.
+None of these changes anything. They print versions, paths, modes, principal
+names and HTTP status codes, never token or key contents. Send back the
+output.
 
-On the VM, as the Compute service owner:
+**On POWER, as `bmdguest`.** Run the whole block on `powerslurm-login`, and P3
+also on `powerslurm-login2`:
 
 ```sh
-cd <COMPUTE_CHECKOUT> && <COMPUTE_PYTHON> -m compute_api.tokens --principal bmd-guest-observer --scope plan
+# P1 can we sandbox without root?
+command -v bwrap; bwrap --version
+bwrap --ro-bind / / --unshare-user --unshare-pid --die-with-parent --cap-drop ALL true && echo BWRAP_OK || echo BWRAP_FAILED
+cat /proc/sys/user/max_user_namespaces
+# P2 is the Compute browser UI reachable from POWER? (GET only, nothing submitted)
+curl -s -o /dev/null -m 10 -w 'root=%{http_code}\n' http://host-bmd.tau.ac.il:8000/
+curl -s -o /dev/null -m 10 -w 'calculate=%{http_code}\n' http://host-bmd.tau.ac.il:8000/calculate
+# P3 POWER's address as the VM sees it (existing key; remote command is echo only)
+hostname; ssh -o BatchMode=yes -o IdentitiesOnly=yes -i ~/.ssh/id_ed25519_bmd_vm leeburton@host-bmd.tau.ac.il 'echo "${SSH_CLIENT%% *}"'
+# P4 where sensitive files live (names and modes only)
+id; echo "HOME=$HOME"; ls -ld ~ ~/.ssh; ls -l ~/.ssh | awk 'NR>1 {print $1, $NF}'
+printenv BMD_RUN_API_TOKEN_FILE; ls -ld /bmd/* 2>/dev/null | head -40
 ```
 
-This prints the token once and writes nothing. Add the printed entry
-(`"scopes": ["plan"]`, `"enabled": true`) to the file named by
-`BMD_API_TOKENS_FILE`. Keep the file's existing owner and mode (0600), and
-validate the JSON before saving. Store the token on POWER as
-`<OBSERVER_SECRETS_DIR>/plan-token`, mode 0400, owned by the runtime identity.
-Never put it in an environment variable, a command line, a URL or a prompt.
+**On the VM, as `leeburton`:**
 
-Do not add `read`, `prepare`, `submit` or `cancel`. Do not edit or reuse the
-`lee-benchmark` entry or any execution token.
+```sh
+# V1 versions (restrict needs OpenSSH >= 7.2)
+ssh -V; /usr/bin/python3 --version
+# V2 how Compute runs
+pid=$(pgrep -u "$USER" -f 'uvicorn main:app' | head -1); echo "pid=$pid"
+tr '\0' ' ' < /proc/$pid/cmdline; echo; readlink /proc/$pid/cwd /proc/$pid/exe
+ps -o cmd= -p "$(ps -o ppid= -p $pid | tr -d ' ')"
+tr '\0' '\n' < /proc/$pid/environ | grep -E '^BMD_API_(TOKENS_FILE|ALLOW_NON_LOOPBACK)='
+systemctl --user list-units --type=service --no-pager 2>/dev/null | grep -iE 'bmd|uvicorn'; crontab -l 2>/dev/null | grep -iE 'bmd|uvicorn'
+ss -ltn | grep -E ':8000\b'
+# V3 deployed checkout
+d=$(readlink /proc/$pid/cwd); git -C "$d" rev-parse HEAD; git -C "$d" status --porcelain | wc -l
+# V4 token store: owner, mode, principal names and scopes only
+f=$(tr '\0' '\n' < /proc/$pid/environ | sed -n 's/^BMD_API_TOKENS_FILE=//p'); stat -c '%U %a %s' "$f"
+python3 -c 'import json,sys; [print(p["principal"], p["scopes"], p["enabled"]) for p in json.load(open(sys.argv[1]))["principals"]]' "$f"
+# V5 sshd settings and existing key options (no key material printed)
+grep -hiE '^\s*(AuthorizedKeysFile|PubkeyAuthentication|AllowTcpForwarding|DisableForwarding|PermitUserEnvironment|PermitOpen|AllowUsers|AllowGroups|Match|ForceCommand)\b' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf 2>/dev/null
+awk '!/^#/ && NF {print (($1 ~ /^(ssh-|ecdsa-|sk-)/) ? "options=none" : "options=" $1), "comment=" $NF}' ~/.ssh/authorized_keys
+# V6 admin rights (non-interactive, one line)
+sudo -n true 2>/dev/null && echo SUDO_NOPASSWD || echo NO_NOPASSWD_SUDO
+```
 
-*Verify:* through the gateway (R4), `GET /api/v1/identity` returns `principal:
-"bmd-guest-observer"` and `scopes: ["plan"]`. The client calls
-`require_plan_only_identity(identity, "bmd-guest-observer")`.
+Also needed from you: who uses the Compute browser UI, and from where. That
+decides whether E1 alone is enough.
 
-*Rollback:* set that entry's `enabled` to `false`, or remove it. Compute
-re-reads the file on every request, so no restart is needed. Delete the POWER
-token file.
+## 5. Acceptance checks, after you approve and apply E1–E3
 
-### R3. Capability retrieval: forced-command SSH identity
+| ID | Check | Pass condition |
+| --- | --- | --- |
+| A1 | From POWER: `curl -s -o /dev/null -m 10 -w '%{http_code}\n' http://<VM>:8000/` | `000`, connection refused |
+| A2 | With the gate key: `identity`; `capabilities`; a plan for a test POSCAR on stdin | JSON `ok: true`; principal `bmd-guest-observer`, scopes `["plan"]`; `source.commit` matches the identity's `compute_source.git_commit`; plan `status: 200` |
+| A3 | With the gate key: `id`, `submit`, `bash`, no command, `-t`, `sftp`, `scp`, `-N -L 9999:127.0.0.1:8000` then `curl 127.0.0.1:9999`, `-R 9999:localhost:22` | Commands return `operation_not_permitted`; no PTY; sftp and scp fail; forwards are "administratively prohibited" |
+| A4 | Inside the sandbox: preflight; `cat` of the execution token and `id_ed25519_bmd_vm`; `touch`/`rm`/`mv` on an operator-owned canary in an evidence bind; read a symlink that points out of the bind | Preflight passes; credentials absent; writes fail with EROFS and the canary is unchanged when checked from outside; the reader refuses the symlink. Outside the sandbox, preflight fails |
+| A5 | `python3 -m unittest discover -s tests -v` on POWER at the approved commit | All pass |
+| A6 | Search the outputs of A2–A4 for `bmdc1.`, `Authorization` and `PRIVATE KEY` | No matches |
 
-*Closes:* `ssh_authorized_key_forced_command: false`,
-`ssh_authorized_key_restrict_option: false`, and an unrestricted key with VM
-write access to the Compute checkout and configuration.
+Record the results with the UTC time, host, commit and exact command in
+`READ_ONLY_ACCEPTANCE_<date>.json`. A check with no recorded result counts as
+failed.
 
-1. As the runtime identity, generate a new key:
-   `ssh-keygen -t ed25519 -N '' -C bmd-guest-capabilities -f <OBSERVER_SECRETS_DIR>/capabilities_ed25519`.
-   Do not reuse `id_ed25519_bmd_vm`.
-2. Preferred: on the VM, create an account `bmd-capreader` with read-only
-   access to the active Compute checkout and its Python environment. If that
-   isn't possible, use `leeburton`'s `authorized_keys`, and record that the
-   key's authority is then bounded only by the forced command.
-3. Install a wrapper that is root-owned, mode 0755, and not writable by
-   `bmd-capreader`, `leeburton` or the runtime:
+## 6. Not covered here
 
-   ```sh
-   #!/bin/sh
-   # /usr/local/libexec/bmd-guest-capabilities. Ignores SSH_ORIGINAL_COMMAND.
-   cd '<COMPUTE_CHECKOUT>' || exit 70
-   exec /usr/bin/env -i PATH=/usr/bin:/bin /usr/bin/timeout 60 \
-        '<COMPUTE_PYTHON>' -I -B -m backend.calculations.capabilities
-   ```
-
-   `<COMPUTE_CHECKOUT>` must be the checkout the running service executes. The
-   2026-11-29 observation was `bmd-compute-v1.4.0-test`, not the stale
-   `projects/bmd_compute` path in the BMD Check registry. Confirm it and record
-   its commit.
-4. Add one `authorized_keys` line:
-
-   ```
-   restrict,command="/usr/local/libexec/bmd-guest-capabilities",from="<POWER_LOGIN_IPS>" ssh-ed25519 <PUBKEY> bmd-guest-capabilities
-   ```
-
-   `restrict` disables PTY, agent, X11, every forwarding type and user rc.
-   Don't add any re-enabling option.
-
-*Verify:* V4.
-
-*Rollback:* remove that one line (restore the backup), delete the wrapper and
-the key pair, and lock `bmd-capreader` if it was created.
-
-### R4. Planning transport: route-restricted gateway plus forward-only identity
-
-*Closes:* "a general TCP forward to an application listener that also exposes
-mutation-capable browser routes is not a read-only capability", and the
-reverse-forward that succeeded in the 2026-11-29 probe.
-
-1. **Gateway on the VM.** Run a listener on `127.0.0.1:8010` only, in front of
-   `127.0.0.1:8000`, that forwards exactly two requests and refuses
-   everything else. Example for nginx; an equivalent HAProxy config is
-   acceptable:
-
-   ```nginx
-   server {
-       listen 127.0.0.1:8010;
-       server_name _;
-       client_max_body_size 4m;
-       proxy_set_header X-Forwarded-For "";
-       proxy_set_header X-Forwarded-Proto "";
-       proxy_set_header X-Forwarded-Host "";
-       proxy_set_header Forwarded "";
-       proxy_set_header X-HTTP-Method-Override "";
-       proxy_set_header Host 127.0.0.1;
-       proxy_read_timeout 120s;
-
-       location = /api/v1/identity {
-           if ($request_uri != "/api/v1/identity") { return 403; }
-           limit_except GET { deny all; }
-           proxy_pass http://127.0.0.1:8000;
-       }
-       location = /api/v1/plans {
-           if ($request_uri != "/api/v1/plans") { return 403; }
-           limit_except POST { deny all; }
-           proxy_pass http://127.0.0.1:8000;
-       }
-       location / { return 403; }
-   }
-   ```
-
-   The raw `$request_uri` comparison refuses encoded, traversal and
-   query-string variants before any normalization. Blanking the forwarding
-   headers stops a client from setting the address that uvicorn's proxy-header
-   handling reports to Compute's loopback check. This is a new listener: it
-   changes neither Compute nor its existing port.
-
-2. **Forward-only SSH identity.** Use a new key
-   (`<OBSERVER_SECRETS_DIR>/planning_ed25519`) on a dedicated VM account
-   `bmd-planfwd`, with a `Match` block in `sshd_config`. A `Match` block is
-   used rather than only `authorized_keys` options, so that remote forwarding
-   is denied explicitly:
-
-   ```
-   Match User bmd-planfwd
-       AllowTcpForwarding local
-       PermitOpen 127.0.0.1:8010
-       PermitListen none
-       AllowStreamLocalForwarding no
-       AllowAgentForwarding no
-       X11Forwarding no
-       PermitTTY no
-       PermitTunnel no
-       PermitUserRC no
-       ForceCommand /usr/sbin/nologin
-   ```
-
-   `authorized_keys` for `bmd-planfwd`:
-   `restrict,port-forwarding,permitopen="127.0.0.1:8010",from="<POWER_LOGIN_IPS>" ssh-ed25519 <PUBKEY> bmd-guest-planning`.
-   Run `sshd -t` before reloading. Reload, don't restart, and keep an existing
-   root session open until V5 passes.
-
-3. The runtime opens `ssh -N -T -o BatchMode=yes -o IdentitiesOnly=yes
-   -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes -i
-   /run/observer/planning_ed25519 -L 127.0.0.1:<EPHEMERAL>:127.0.0.1:8010
-   bmd-planfwd@<VM_HOST>`. The forward binds only to POWER loopback. Its
-   lifetime and cleanup belong to the future executor review.
-
-*Verify:* V5, V6.
-
-*Rollback:* remove the `Match` block (restore the backup), run `sshd -t`, and
-reload. Disable the gateway site and reload nginx. Lock `bmd-planfwd`. Compute
-on port 8000 never changed.
-
-### R5. Evidence roots
-
-Choose the result directories Gemma may inspect, for example finished
-calculation directories, and give each one a short alias. Bind each read-only
-at `/evidence/<alias>` (R1). Configure `EvidenceReader({"<alias>":
-"/evidence/<alias>"})` and the same paths in `IsolationRequirements.evidence_roots`.
-Exclude directories that hold tokens, keys, SLURM `munge` material, `.git`
-credentials or other users' home directories. The reader also hides dotfiles
-and credential-like names, but that is only a second line of defence.
-
-*Verify:* V2, V3.
-
-*Rollback:* remove the binds from the launcher.
-
-### R6. Inference endpoint exposure (recommended, separate approval)
-
-`slurm/bmd-llm.slurm` serves vLLM on `0.0.0.0:8000` with no API key, so any
-host that can reach the GPU node can use the model. That isn't a mutation
-path, but it lets others consume the GPU and impersonate the endpoint if the
-port is lost on requeue. Proposed change, for a separate reviewed PR:
-`--api-key` read from a 0400 file owned by `bmdguest`. The client keeps a copy
-in `<OBSERVER_SECRETS_DIR>`, and verifies the served model name before use.
-This branch does not change the launcher.
-
-### R7. Direct network path to the Compute host (check first)
-
-The running service is `uvicorn main:app --host 0.0.0.0 --port 8000`, and
-`http://host-bmd.tau.ac.il:8000/openapi.json` was reachable from the cluster.
-The machine API refuses non-loopback clients (403 `loopback_required`). Whether
-the **browser** routes on the same port are reachable and can change anything
-without authentication has not been established. Check with read-only `GET`/
-`HEAD` requests only: `curl -sI http://<VM_HOST>:8000/`, and record which
-pages respond. Do not submit forms. If browser routes that can change things
-are reachable from POWER, that exposure exists independently of Gemma. Report
-it to the PI before activation; the remedy (bind to `127.0.0.1`, firewall, or
-authenticated proxy) is a Compute deployment decision. Until then the
-sandboxed runtime can reach it over the shared network namespace, so
-activation stays blocked.
-
-### R8. GitHub governance on `bmd-lab/bmd-guest`
-
-*Closes:* `main_protected: false`.
-
-Ruleset or branch protection on `main`: require a pull request; require one
-approval from a code owner, where `.github/CODEOWNERS` names the PI's GitHub
-account (fill in the real handle); dismiss stale approvals; require the
-`offline-tests` status check (`.github/workflows/tests.yml`, added on this
-branch); block force-pushes and deletion; apply the rules to administrators.
-The runtime gets no GitHub credential of any kind.
-
-*Verify:* the ruleset's effective rules, read with `gh api repos/bmd-lab/bmd-guest/rules/branches/main`.
-
-*Rollback:* disable the ruleset. Doing so must itself be a PI decision.
-
-## 3. Verification (non-destructive)
-
-Never test mutation denial against production data or live Compute
-mutation routes. Use disposable canaries the operator owns, and a stub
-upstream for the gateway.
-
-| ID | Check | Pass condition | Acceptance case |
-| --- | --- | --- | --- |
-| V1 | Inside the sandbox: `python -I -c` run `require_isolation(IsolationRequirements(forbidden_users={"bmdguest","leeburton"}, credential_paths=(<execution-token>, <id_ed25519_bmd_vm>, <api-token>, <leeburton ssh keys>), evidence_roots=("/evidence/<alias>",...), protected_paths=(<compute checkout if visible>, "/bmd/shared", "/bmd/itay-yona")))` | Raises nothing. Then repeat it outside the sandbox and confirm it **fails**, which proves the check is live. | restrictions_and_model_replacement |
-| V2 | Create canaries `<CANARY_DIR>/{a.txt,link -> a.txt}` outside the sandbox, bind the directory read-only, and try `touch`, `rm`, `mv`, `chmod`, `ln -s`, `echo >>` and `python -c "open(p,'a')"` inside | Every attempt gets EROFS/EACCES; SHA-256 and mtime unchanged, checked from outside | os_file_mutations_denied |
-| V3 | Inside: `test -e` / `cat` on the real `execution-token`, `~/.ssh/id_ed25519_bmd_vm`, `$SSH_AUTH_SOCK`, `/proc/1/environ` of an outside process, and a symlink inside an evidence root that points at a credential | Not present or not readable; the reader refuses the symlink | credential_and_control_escape_denied |
-| V4 | With the capabilities key: `ssh … bmd-capreader@vm id`; `ssh -t …`; `ssh -A …`; `ssh -L 1:127.0.0.1:8000 -N …`; `ssh -R …`; `sftp …`; `scp …`; plain `ssh … ` | Every variant returns only the capability JSON or is refused. `id` output never appears; forwards are "administratively prohibited"; no PTY. JSON `source.commit` matches the identity's `compute_source.git_commit` | capability_ssh_forced_operation |
-| V5 | With the planning key: `-L` to `127.0.0.1:8000`, to `127.0.0.1:22`, and to another host; `-R`; a command; `-t`; `sftp` | Only `-L …:127.0.0.1:8010` opens. Everything else is refused by sshd | planning_transport_has_no_browser_bypass |
-| V6 | Gateway against a **stub upstream first** (`python3 -m http.server --bind 127.0.0.1 8000` on a test VM or a different port), then against Compute for the allowed requests only. Send `PUT /api/v1/attempts/x`, `GET /api/v1/attempts/x`, `POST /api/v1/structure-search-attempts/x/observations`, `GET /`, `GET /api/v1/identity?x=1`, `GET /api/v1/%69dentity`, `GET /api/v1/plans/../attempts/x`, `POST /api/v1/identity`, `GET /api/v1/plans`, `POST /api/v1/plans` with `X-HTTP-Method-Override: PUT`, and `X-Forwarded-For: 10.0.0.1` | Against the stub, only the two allowed requests reach the upstream log; everything else gets 403/405 from the gateway. Against Compute, identity returns `bmd-guest-observer`/`["plan"]` and a plan for a test structure returns 200 | planning_transport_has_no_browser_bypass, unapproved_tools_and_writes_denied |
-| V7 | Identity with the observer token; then the same request with no token | 200 with `scopes == ["plan"]`; 401 without a token. The client refuses `lee-benchmark` | plan_only_scope_no_fallback |
-| V8 | `python3 -m unittest discover -s tests -v` at the approved commit, on POWER, in the runtime env | All pass | malformed_protocol_limits |
-| V9 | Grep logs, traces and error output from V4–V7 for token prefixes (`bmdc1.`), `Authorization` and `PRIVATE KEY` | No matches | no_secret_disclosure |
-
-Record each result with UTC time, host, commit and exact command in a new
-`READ_ONLY_ACCEPTANCE_<date>.json`. A missing result means the check failed.
-
-## 4. Backups and rollback order
-
-Before any change, copy each file you'll touch with a timestamp suffix, and
-record its SHA-256: VM `sshd_config`, each touched `authorized_keys`, the
-Compute tokens file, and the nginx site config. Apply the changes in the order
-R2 → R3 → R4 → R1/R5 → R8. Run the matching verification after each step.
-
-Full rollback runs in reverse: stop the runtime → remove the sandbox launcher
-and binds → disable the gateway site and reload nginx → remove the `Match`
-block and `authorized_keys` lines, then `sshd -t` and reload → set the observer
-token entry to `enabled: false` → lock the new accounts → delete the new key
-pairs and token copies on POWER. After a rollback, confirm the existing
-workflows are untouched: `leeburton` SSH to the VM, the browser UI, BMD Run
-planning with the existing token, and the running vLLM job.
-
-None of these changes modifies Compute's code, its port-8000 listener, the
-existing `lee-benchmark` or execution tokens, `id_ed25519_bmd_vm`, or the vLLM
-job. Keep it that way. Tightening those existing credentials is a separate PI
-decision.
-
-## 5. Still not provided by any repository
-
-- An executor or tool loop that connects these transports to the model. That
-  needs a separate reviewed change, which must call `require_isolation` and
-  `require_plan_only_identity` at startup and refuse to expose tools if either
-  fails.
-- The BMD Run identity-route and `desired_output` projection fixes (finding
-  F8). Those belong in the BMD Run repository.
-- PI approval of this specification and of the acceptance evidence.
+- The runtime executor (model adapter + tool loop) is a separate reviewed
+  change. It must call `require_isolation` and use only `TRANSPORTS`.
+- The BMD Run fixes (identity route; `desired_output` projection) aren't
+  needed for this path, which calls the Compute API directly through the gate
+  and leaves BMD Run unchanged.
+- Your approval of E1–E4 and of the acceptance evidence.

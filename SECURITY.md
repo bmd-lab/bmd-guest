@@ -95,8 +95,12 @@ The inert parser accepts exactly one tool request or one final answer per turn:
   No tool exists to publish an issue or PR, apply a change, write memory or
   delegate to another agent.
 
-`TRANSPORTS` binds each operation to its only permitted transport. The Compute
-HTTP surface is exactly `GET /api/v1/identity` and `POST /api/v1/plans`.
+`TRANSPORTS` binds each operation to its only permitted transport. Compute
+operations go only through the VM gate (`deploy/vm/bmd_guest_gate.py`). sshd
+binds the runtime's single key to the gate with `restrict`, so the key cannot
+forward ports. The gate's whole Compute HTTP surface is `GET /api/v1/identity`
+and `POST /api/v1/plans` on loopback. The plan-only observer token stays on
+the VM.
 Compute's `read` scope is excluded: its structure-search observation route
 contacts POWER and writes records, and attempt reads are owner-only. The API
 identity must be exactly `["plan"]` for the configured dedicated observer

@@ -89,5 +89,6 @@ There is no live model adapter or executor in this branch. Dedicated runtime
 isolation, restricted SSH identities, a restricted planning channel, actual
 permission tests, GitHub approval enforcement and deployment approval have not
 been implemented here. The operator specification for them, with verification
-and rollback steps, is `docs/infrastructure-requirements.md`. The offline tests must not be described as evidence
+and rollback steps, is `docs/infrastructure-requirements.md`. It supersedes
+the gateway and tunnel proposal in this document with a forced-command VM gate. The offline tests must not be described as evidence
 that any of those outstanding requirements has passed.

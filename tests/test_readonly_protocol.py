@@ -43,15 +43,10 @@ class ClosedAuthorityTests(unittest.TestCase):
 
     def test_every_operation_has_exactly_one_non_mutating_transport(self):
         self.assertEqual(set(TRANSPORTS), set(Operation))
-        http = {(method, path) for kind, method, path in TRANSPORTS.values() if kind == "compute_api"}
-        self.assertEqual(http, {("GET", "/api/v1/identity"), ("POST", "/api/v1/plans")})
-        for kind, method, path in TRANSPORTS.values():
-            self.assertIn(kind, {"compute_api", "ssh_forced_capability_producer",
-                                 "local_readonly_evidence"})
-            self.assertNotIn(method, {"PUT", "PATCH", "DELETE"})
-            for forbidden in ("attempt", "submission", "cancel", "staging", "promotion",
-                              "observation", "structure-search"):
-                self.assertNotIn(forbidden, path or "")
+        gate_words = {word for kind, word in TRANSPORTS.values() if kind == "vm_gate"}
+        self.assertEqual(gate_words, {"identity", "capabilities", "plan"})
+        for kind, word in TRANSPORTS.values():
+            self.assertIn(kind, {"vm_gate", "local_readonly_evidence"})
 
     def test_identity_and_capabilities_have_no_authority_arguments(self):
         for tool in ("compute_identity", "compute_capabilities"):

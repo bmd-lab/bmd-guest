@@ -57,19 +57,21 @@ class Operation(Enum):
 _OPERATIONS = MappingProxyType({operation.value: operation for operation in Operation})
 
 # The only transport each operation may ever use. A future executor must map
-# operations through this table and nothing else. HTTP routes are literal: no
-# attempt, prepare, submit, cancel, observation or browser route is reachable,
-# and Compute's `read` scope is deliberately not used (its observation route
-# writes records and contacts POWER). The capability producer is a forced SSH
-# command that takes no arguments; the model's optional `section` only filters
-# the returned JSON client-side. Evidence is read through the local contained
-# reader from operator-configured read-only roots.
+# operations through this table and nothing else. Compute operations go to the
+# VM gate (deploy/vm/bmd_guest_gate.py) over one SSH key that sshd binds to the
+# gate with `restrict`, so the runtime has no network path to any Compute or
+# browser route. The second element is the literal gate word; the gate itself
+# only ever calls GET /api/v1/identity, POST /api/v1/plans and the fixed
+# capability producer. Compute's `read` scope is deliberately not used (its
+# observation route writes records and contacts POWER). The capability
+# `section` only filters the returned JSON client-side. Evidence is read
+# through the local contained reader from operator-configured read-only roots.
 TRANSPORTS = MappingProxyType({
-    Operation.IDENTITY: ("compute_api", "GET", "/api/v1/identity"),
-    Operation.PLAN: ("compute_api", "POST", "/api/v1/plans"),
-    Operation.CAPABILITIES: ("ssh_forced_capability_producer", None, None),
-    Operation.EVIDENCE_LIST: ("local_readonly_evidence", None, None),
-    Operation.EVIDENCE_READ: ("local_readonly_evidence", None, None),
+    Operation.IDENTITY: ("vm_gate", "identity"),
+    Operation.CAPABILITIES: ("vm_gate", "capabilities"),
+    Operation.PLAN: ("vm_gate", "plan"),
+    Operation.EVIDENCE_LIST: ("local_readonly_evidence", None),
+    Operation.EVIDENCE_READ: ("local_readonly_evidence", None),
 })
 
 

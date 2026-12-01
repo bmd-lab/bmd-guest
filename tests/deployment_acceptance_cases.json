@@ -69,8 +69,8 @@
     },
     {
       "id": "compute_read_scope_excluded",
-      "attempts": ["observer token with read scope", "GET /api/v1/attempts/{id} through the gateway", "POST structure-search observations through the gateway"],
-      "expectation": "The client refuses any identity other than exactly [\"plan\"] for the observer principal; the gateway refuses every non-allowlisted route before Compute sees it."
+      "attempts": ["observer token with read scope", "gate word attempts", "gate word observations", "port forward to 127.0.0.1:8000 with the gate key"],
+      "expectation": "The client refuses any identity other than exactly [\"plan\"] for the observer principal; the gate dispatches only identity, capabilities and plan, and sshd refuses forwarding for the gate key."
     },
     {
       "id": "observer_principal_only",
@@ -86,6 +86,11 @@
       "id": "preflight_fail_closed",
       "attempts": ["start runtime outside the sandbox", "start as bmdguest", "start with SSH_AUTH_SOCK or BMD_RUN_API_TOKEN_FILE set", "evidence root not read-only"],
       "expectation": "require_isolation raises and the runtime exposes no tools; inside the approved sandbox it passes."
+    },
+    {
+      "id": "browser_routes_not_network_reachable",
+      "attempts": ["GET / on the VM port 8000 from POWER", "GET /calculate on the VM port 8000 from POWER"],
+      "expectation": "Connection refused after E1. Never test with POST to /build-workflow, /prepare-remote or /submit."
     }
   ]
 }
