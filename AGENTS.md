@@ -5,9 +5,9 @@ BMD repository, file, configuration, credential, service, workflow, result or
 running calculation. Recommendations may be written in conversation; the model
 cannot apply them, open write-capable tools, delegate implementation or deploy.
 
-Human-directed development takes place on GitHub review branches. PI review and
-explicit approval are required before merging a change for deployment or
-deploying it. Do not change the working inference service, accounts, permissions
+Human-directed development takes place on GitHub branches. Only the PI merges
+into `main` and approves deployment. Do not add reviewers, approval rules or
+other restrictions on the PI's merge authority. Do not change the working inference service, accounts, permissions
 or credentials as a side effect of client development.
 
 The runtime must enforce this boundary independently of model instructions:

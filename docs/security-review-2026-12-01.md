@@ -37,6 +37,29 @@ again.
 | Output to the operator's terminal | **Fixed:** model text was printed raw, so it could carry terminal escape sequences. Control characters are now replaced before printing | JSON output is escaped | Fixed |
 | Host-key trust | **Hardened:** `GlobalKnownHostsFile=/dev/null`, so only the pinned `known_hosts` is trusted | n/a | Hardened |
 
+## Follow-up: sandbox identity on POWER
+
+On POWER, accounts resolve centrally (LDAP/SSSD), so the host's
+`/etc/passwd` has no `bmdguest` entry and the sandbox (correctly) can't reach
+SSSD. The runtime's preflight therefore failed with
+`broad_or_unknown_runtime_identity`. The fix keeps the check and makes the
+identity resolvable:
+
+- The broker reads its own account on the host (`host_identity`). It refuses
+  root, a real/effective UID mismatch, an entry whose UID differs, and names
+  outside `[a-z_][a-z0-9_.-]{0,31}`, which rules out line or field injection.
+- It passes the sandbox a one-line `/etc/passwd` and `/etc/group` and a
+  files-only `/etc/nsswitch.conf` through `--ro-bind-data` pipes. Nothing is
+  written to disk, the host's account files are no longer bound at all (so
+  other users' names aren't visible either), and no SSSD, LDAP or nscd socket
+  is exposed.
+- The runtime gets `--expected-user`, and the preflight now also reports
+  `runtime_identity_mismatch` if the UID resolves to any other name. The
+  existing unknown-identity and root checks are unchanged.
+- Live tests (`tests/test_sandbox_live.py`) reproduce the central-account case
+  in the exact sandbox. The escape probe now also checks identity, the
+  account list and name-service sockets.
+
 ## Residual risks (accepted or operational)
 
 - **Trust points.** The broker runs as `bmdguest`, which can read the

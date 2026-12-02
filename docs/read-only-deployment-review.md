@@ -66,9 +66,8 @@ weights. Replacing Gemma changes the model adapter, not its access rights.
 
 ## Review and release sequence
 
-1. Review this security/protocol branch through GitHub. Designate the PI's review
-   identity and establish the repository and deployment approval controls. An
-   unprotected branch or a policy statement is not an approval mechanism.
+1. Review this security/protocol branch through GitHub. Only the PI merges into
+   `main` and approves deployment; no additional approval controls are added.
 2. Have the PI review the exact OS/network and server-side SSH/API enforcement
    design before an operator provisions it. No model or model tool performs
    provisioning. Keep the existing working services unchanged during review.
@@ -87,8 +86,8 @@ weights. Replacing Gemma changes the model adapter, not its access rights.
 
 There is no live model adapter or executor in this branch. Dedicated runtime
 isolation, restricted SSH identities, a restricted planning channel, actual
-permission tests, GitHub approval enforcement and deployment approval have not
-been implemented here. The operator specification for them, with verification
+permission tests and the PI's deployment approval have not been implemented
+here. The operator specification for them, with verification
 and rollback steps, is `docs/infrastructure-requirements.md`. It supersedes
 the gateway and tunnel proposal in this document with a forced-command VM gate. The offline tests must not be described as evidence
 that any of those outstanding requirements has passed.

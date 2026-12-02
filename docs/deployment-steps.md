@@ -14,6 +14,7 @@ On POWER, as `bmdguest`, on each login node you'll use:
 ```sh
 cat /etc/os-release | head -2; uname -r
 command -v bwrap && bwrap --version && stat -c '%A %U %n' "$(command -v bwrap)"   # setuid bit shows as 's'
+bwrap --help 2>&1 | grep -q -- '--ro-bind-data' && echo RO_BIND_DATA_OK || echo RO_BIND_DATA_MISSING   # needs bubblewrap >= 0.3
 cat /proc/sys/user/max_user_namespaces 2>/dev/null; cat /proc/sys/kernel/unprivileged_userns_clone 2>/dev/null
 # 1 full isolation without root (expect OK)
 bwrap --ro-bind / / --unshare-all --die-with-parent --new-session --dev /dev --proc /proc true && echo SANDBOX_OK || echo SANDBOX_FAILED
@@ -36,7 +37,7 @@ On the VM, as `leeburton`, run checks V1–V5 from
 and `bash -lc true </dev/null | wc -c`, which must print `0`: no output from
 login files.
 
-*Accept when:* `SANDBOX_OK`; only `lo`; `INSIDE_BLOCKED`; touch fails with
+*Accept when:* `SANDBOX_OK`; `RO_BIND_DATA_OK`; only `lo`; `INSIDE_BLOCKED`; touch fails with
 "Read-only file system"; Python works; OpenSSH is 7.2 or later on the VM;
 sshd has no override of key options.
 
@@ -125,11 +126,9 @@ probe (S3). Then hold a real scientific conversation that uses
 `compute_capabilities`, `compute_plan` and the library.
 
 *Accept when:* the probe passes; the answers' cutoff and convergence values
-match the plan BMD Compute returned (not Gemma's own arithmetic); citations
+match the plan BMD Compute returned (not the model's own arithmetic); citations
 check out; A6 finds no secrets in the output.
 *Undo:* remove `gate_key` from the config (S4 state), or undo S7.
 
-## Any time: GitHub protection on `main`
-
-Require a pull request, your approving review and the `offline-tests` check;
-block force-pushes. *Undo:* disable the rule.
+Merging into `main` is the PI's alone; this plan adds no GitHub reviewers or
+branch rules.

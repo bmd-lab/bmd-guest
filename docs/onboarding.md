@@ -4,7 +4,7 @@ Status: **implemented on a review branch; not deployed.**
 
 A newly launched agent (Codex first) reaches BMD Guest over SSH with its own
 restricted key. It receives the policy verbatim from a verified `bmd-policy`
-checkout, then holds an iterative conversation with Gemma. That conversation
+checkout, then holds an iterative conversation with BMD Guest's model (currently Gemma). That conversation
 uses the existing broker, the network-less sandbox and the reference library.
 
 ## What the participant sees
@@ -32,7 +32,7 @@ After that the agent uses two more words:
 
 In an `ask` reply, `guest_policy_copy` describes BMD Guest's copy only. Its
 `note` says that it does not satisfy the requirement for the participant's
-own verified local copy. `advice` is Gemma's text,
+own verified local copy. `advice` is the model's text (the model is named in `generated_by`),
 labelled "Guest-generated and unreviewed; not authoritative" (A7.6), with
 citations from the library. `conversation` is held by the client: send it
 back with the next message. It is bounded to 40 turns and 60,000 characters,
@@ -52,10 +52,20 @@ check verifies nothing for the participant. The session keeps the two apart:
   researcher.
 - Replies call it `guest_policy_copy` (not `policy`), with a note saying it
   is a convenience copy.
-- Gemma is told never to say or imply that Guest's copy satisfies the
+- The model is told never to say or imply that Guest's copy satisfies the
   requirement. It asks early whether the participant has verified their copy,
   and its final summary records what the participant reported, which it
   cannot check.
+
+## Model interchangeability
+
+Nothing in onboarding, policy delivery or the read-only tools depends on a
+particular model. The model is a broker setting (`vllm_url`, `model`; any
+OpenAI-compatible chat endpoint with JSON output). Policy text never passes
+through it, and all enforcement is outside it: sshd, the session's word list,
+policy verification, the broker's two exits, the sandbox and the VM gate.
+Replies name the configured model in `advice.generated_by`. A test keeps model
+names out of the code and prompts.
 
 ## Safety properties
 
@@ -78,20 +88,20 @@ check verifies nothing for the participant. The session keeps the two apart:
 | File | Purpose |
 | --- | --- |
 | `deploy/power/bmd_guest_session.py` | Participant entrypoint (forced command) |
-| `prompts/onboarding.txt` | Onboarding instructions added to Gemma's system prompt, with L9 inserted verbatim |
+| `prompts/onboarding.txt` | Onboarding instructions added to the model's system prompt, with L9 inserted verbatim |
 | `docs/environment-overview.md` | Draft environment overview for the library (`group_notes`). **Needs PI confirmation** |
 | `bmd_guest/runtime.py`, `deploy/power/bmd_guest_broker.py` | Client-held history and context; per-channel gate words |
 | `bmd_guest/library.py` | New authority `bmd_policy` |
 
 ## Prerequisites
 
-1. **Policy version with L9.** The proposal in `ai2ai/proposals/bmd-policy/`
-   must be approved and released (for example as 0.2.0). Until then,
-   `onboard` reports that the pinned version has no onboarding section. It
-   still delivers L3, and the conversation still works.
-2. **A read-only `bmd-policy` checkout on POWER** at the pinned tag. That is
-   a shared policy copy, which the policy leaves open as **Q-26**; please
-   decide it.
+1. **Policy:** `bmd-lab/bmd-policy` **v0.2.0** (signed tag `v0.2.0`, released
+   2026-12-02; L3.10, L7.17 and L9 adopted by D-026). Manifest digest
+   `sha256:0e2ee173fc29db61468fdd4935c2fd580f1bb6d0e7834297841e413c25492d2d`.
+   The session config pins exactly these, with `require_released: true`.
+2. **A read-only `bmd-policy` checkout on POWER** at that tag (O1). Shared
+   policy copies remain open question Q-26 in the policy; this copy serves
+   BMD Guest only. Participants still verify their own copy.
 3. **S1–S4 completed** (sandbox and broker on POWER). The VM gate (S5–S7) is
    optional for onboarding: without it, `identity` and `capabilities` report
    themselves unavailable.
@@ -105,8 +115,8 @@ check verifies nothing for the participant. The session keeps the two apart:
 | O1 | Clone `bmd-policy` at the pinned tag to `/bmd/bmdguest/policy/bmd-policy-<version>`, read-only | `python3 tools/verify_policy.py --root … --expect-version … --expect-manifest-digest …` exits 0 | Delete the directory |
 | O2 | Rebuild the library into a new dated directory, adding `POLICY.md`, `AI_AGENTS.md` (authority `bmd_policy`) and the confirmed environment overview (`group_notes`); point the broker at it | Policy search returns L3.7 with its citation; the retrieval regression tests pass | Point the broker back at the previous library |
 | O3 | Write `~/.config/bmd-guest/session.json` (mode 600): `broker_config`, `policy_root`, `policy_version`, `manifest_digest`, `require_released` | `SSH_ORIGINAL_COMMAND=onboard python3 -I …/bmd_guest_session.py --participant lee.codex` prints L3 and L9; a changed byte in `POLICY.md` gives `policy_unverified` | Delete the file |
-| O4 | Generate a key for `lee.codex` on your Mac, and add one line to `bmdguest`'s `~/.ssh/authorized_keys` on POWER, after a backup: `restrict,command="<PYTHON> -I <CHECKOUT>/deploy/power/bmd_guest_session.py --participant lee.codex" ssh-ed25519 <PUBKEY> lee.codex` | From the Mac: `onboard` works; `ssh bmd-guest id`, `bash`, no command, `-t`, `sftp`, `scp`, `-L`, `-R` are all refused | Remove the line, or restore the backup |
-| O5 | Add the `bmd-guest` host alias to `~/.ssh/config` on the Mac (below); start Codex with the one-line prompt | A full onboarding conversation ending in an L9.2 item 7 summary, with checked citations | Remove the alias |
+| O4 | Generate a key for `lee.codex` on the machine where Codex runs (Mac or Windows WSL), and add one line to `bmdguest`'s `~/.ssh/authorized_keys` on POWER, after a backup: `restrict,command="<PYTHON> -I <CHECKOUT>/deploy/power/bmd_guest_session.py --participant lee.codex" ssh-ed25519 <PUBKEY> lee.codex` | From the Mac: `onboard` works; `ssh bmd-guest id`, `bash`, no command, `-t`, `sftp`, `scp`, `-L`, `-R` are all refused | Remove the line, or restore the backup |
+| O5 | Add the `bmd-guest` host alias to `~/.ssh/config` on that machine (below); start Codex with the one-line prompt | A full onboarding conversation ending in an L9.2 item 7 summary, with checked citations | Remove the alias |
 
 ```
 Host bmd-guest

@@ -67,11 +67,11 @@ manifest or successful unit test must not bypass those checks.
    store write operation to the model. Operator-managed ingestion and retained
    records require their own approved workflow; ordinary conversation does not
    authorize durable ecosystem changes.
-8. **Governance:** all modifications use GitHub and PI approval tied to the
-   reviewed revision. Repository administrators must configure and verify the
-   applicable protected-branch/review and deployment-approval controls. A policy
-   document or CODEOWNERS file alone is not evidence that GitHub enforces review.
-   This branch does not change repository settings or grant deployment access.
+8. **Governance:** all modifications are human-directed work on GitHub
+   branches. Only the PI merges into `main` and approves deployment of a
+   specific revision. This project adds no reviewers, approval rules or other
+   restrictions on the PI's merge authority. No model or tool holds GitHub write
+   access or deployment access, and this branch changes no repository settings.
 
 The precise OS sandbox, restricted SSH provisioning and server-side read-only
 API boundary must be reviewed as deployment changes. They are intentionally not

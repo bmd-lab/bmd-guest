@@ -40,6 +40,17 @@ class PromptTests(unittest.TestCase):
             with self.subTest(required=required):
                 self.assertIn(required, lowered.replace("’", "'"))
 
+    def test_no_model_specific_names_in_code_or_prompts(self):
+        """Model interchangeability: the model is configuration, never code."""
+        names = ("gemma", "llama", "qwen", "mistral", "gpt-", "claude", "deepseek")
+        paths = [ROOT / "system_prompt.txt", *sorted((ROOT / "prompts").glob("*.txt")),
+                 *sorted((ROOT / "bmd_guest").glob("*.py")), *sorted((ROOT / "deploy").glob("**/*.py"))]
+        for path in paths:
+            text = path.read_text(encoding="utf-8").lower()
+            for name in names:
+                with self.subTest(file=path.name, name=name):
+                    self.assertNotIn(name, text)
+
     def test_prompts_fit_the_context_budget(self):
         # 32k-token context: keep the fixed prompt well under ~2.5k tokens (~4 chars/token).
         self.assertLess(len(SYSTEM) + len(TOOLS), 10000)

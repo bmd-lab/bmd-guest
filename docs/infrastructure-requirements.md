@@ -78,7 +78,6 @@ the network:
 | L2 | Install the gate and its config on the VM | `leeburton` on VM | New files only |
 | L3 | Generate the gate key on POWER; append one `restrict,command=…,from=…` line to the VM's `authorized_keys` | `bmdguest` + `leeburton` | SSH keys (additive) |
 | L4 | Install the broker config and a runtime Python environment on POWER; build the first library | `bmdguest` | New files only |
-| L5 | Protect `main` on GitHub (PR, your review, `offline-tests` check) | You, GitHub | Repository setting |
 
 No production service, existing key, existing token, permission or SLURM job
 changes. Compute and the vLLM job keep running untouched.
