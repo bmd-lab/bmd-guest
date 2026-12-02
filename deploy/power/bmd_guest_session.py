@@ -6,6 +6,15 @@ participant (one key per person and tool, AI_AGENTS.md A2.2):
 
     restrict,command="<PYTHON> -I <CHECKOUT>/deploy/power/bmd_guest_session.py --participant lee.codex" ssh-ed25519 ... lee.codex
 
+or, for the BMD VM's transport relay, to one relay key that names the agent
+per request (the relay authenticates each agent with its own token):
+
+    restrict,from="<VM address>",command="<PYTHON> -I <CHECKOUT>/deploy/power/bmd_guest_session.py --relay --words onboard,document" ssh-ed25519 ... bmd-guest-relay
+
+In relay mode SSH_ORIGINAL_COMMAND is "<word> <participant>". --words limits
+the words this key may use; ask stays off the relay key until the PI approves
+conversations through the relay.
+
 `restrict` disables shell, PTY, forwarding, agent and user rc. The requested
 word arrives in SSH_ORIGINAL_COMMAND and must be exactly one of:
 
@@ -143,7 +152,19 @@ class Policy:
         return match.group(0).rstrip() + "\n" if match else None
 
 
-def onboard_text(policy, participant):
+CONTINUE_SSH = [
+    '- Any policy file, verbatim: echo \'{"name": "POLICY.md"}\' | ssh bmd-guest document',
+    None,
+    "- Conversation: ssh bmd-guest ask < turn.json, where turn.json is",
+]
+CONTINUE_RELAY = [
+    '- Any policy file, verbatim: the "document" operation of your connection, with {"name": "POLICY.md"}',
+    None,
+    '- Conversation: the "ask" operation of your connection (if enabled for it), with the JSON',
+]
+
+
+def onboard_text(policy, participant, channel="ssh"):
     identity = policy.identity()
     integrity, onboarding = policy.section(3), policy.section(9)
     parts = [
@@ -173,9 +194,8 @@ def onboard_text(policy, participant):
         "===== END POLICY.md section L9 =====",
         "",
         "How to continue",
-        '- Any policy file, verbatim: echo \'{"name": "POLICY.md"}\' | ssh bmd-guest document',
-        "  Files: " + ", ".join(sorted(policy.files)),
-        "- Conversation: ssh bmd-guest ask < turn.json, where turn.json is",
+        *[line if line is not None else "  Files: " + ", ".join(sorted(policy.files))
+          for line in (CONTINUE_RELAY if channel == "relay" else CONTINUE_SSH)],
         '  {"message": "<your message>", "conversation": <"conversation" from the previous reply, or []>}.',
         '- In replies, "guest_policy_copy" describes BMD Guest\'s copy only, and "advice" is BMD Guest\'s',
         "  language-model output (the model is named in each reply): unreviewed and not authoritative.",
@@ -251,16 +271,16 @@ class _Sink:
 
 
 def run(word, participant, stdin, stdout, config_loader=load_config, policy_factory=Policy, broker=None,
-        serve_kwargs=None):
+        serve_kwargs=None, words=WORDS, channel="ssh"):
     try:
-        if type(word) is not str or word not in WORDS:
+        if type(word) is not str or word not in WORDS or word not in words:
             raise SessionError("operation_not_permitted")
         if type(participant) is not str or _PARTICIPANT.fullmatch(participant) is None:
             raise SessionError("participant_not_configured")
         config = config_loader()
         policy = policy_factory(config)
         if word == "onboard":
-            stdout.write(onboard_text(policy, participant))
+            stdout.write(onboard_text(policy, participant, channel))
             stdout.flush()
             return 0
         request = _read_json(stdin)
@@ -281,14 +301,37 @@ def run(word, participant, stdin, stdout, config_loader=load_config, policy_fact
     return 0
 
 
+def parse_words(value):
+    words = tuple(value.split(",")) if value else WORDS
+    if not words or len(set(words)) != len(words) or not set(words) <= set(WORDS):
+        raise SystemExit("--words must be a comma-separated subset of: " + ",".join(WORDS))
+    return words
+
+
+def relay_request(command):
+    """Split a relay's SSH_ORIGINAL_COMMAND "<word> <participant>"; anything else names no word."""
+    parts = command.split(" ") if type(command) is str else []
+    return (parts[0], parts[1]) if len(parts) == 2 else (None, None)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="BMD Guest participant entrypoint (forced command).")
-    parser.add_argument("--participant", required=True)
+    who = parser.add_mutually_exclusive_group(required=True)
+    who.add_argument("--participant", help="the one participant this key belongs to")
+    who.add_argument("--relay", action="store_true",
+                     help="key of the BMD VM transport relay: each request names its authenticated participant")
+    parser.add_argument("--words", default="", help="comma-separated subset of %s (default: all)" % ",".join(WORDS))
     parser.add_argument("--config", default=CONFIG_PATH)
     args = parser.parse_args(argv)
+    words = parse_words(args.words)
+    command = os.environ.get("SSH_ORIGINAL_COMMAND")
+    if args.relay:
+        word, participant, channel = *relay_request(command), "relay"
+    else:
+        word, participant, channel = command, args.participant, "ssh"
     sys.path.insert(0, os.path.dirname(os.path.dirname(HERE)))     # the bmd-guest checkout, for bmd_guest.runtime
-    return run(os.environ.get("SSH_ORIGINAL_COMMAND"), args.participant, sys.stdin, sys.stdout,
-               config_loader=lambda: load_config(args.config))
+    return run(word, participant, sys.stdin, sys.stdout, config_loader=lambda: load_config(args.config),
+               words=words, channel=channel)
 
 
 if __name__ == "__main__":

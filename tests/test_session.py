@@ -1,6 +1,7 @@
 """Participant entrypoint tests: verbatim, hash-verified policy delivery,
 closed words, bounded client-held conversation, advice kept separate."""
 
+import contextlib
 import hashlib
 import importlib.util
 import io
@@ -166,6 +167,77 @@ class WordTests(Fixture):
                 code, text = self.call("onboard", participant=participant)
                 self.assertEqual(json.loads(text), {"error": "participant_not_configured"})
         self.assertEqual(self.verifier_calls, [])
+
+
+class RelayModeTests(Fixture):
+    """The BMD VM relay key: one key, each request names its authenticated participant."""
+
+    def main(self, argv, command):
+        calls = []
+        original, environ = session.run, dict(os.environ)
+        session.run = lambda word, participant, *a, **k: calls.append((word, participant, k["words"], k["channel"])) or 0
+        os.environ["SSH_ORIGINAL_COMMAND"] = command if command is not None else ""
+        if command is None:
+            del os.environ["SSH_ORIGINAL_COMMAND"]
+        try:
+            session.main(argv)
+        finally:
+            session.run = original
+            os.environ.clear(); os.environ.update(environ)
+        return calls[0]
+
+    def test_relay_command_is_exactly_word_and_participant(self):
+        self.assertEqual(session.relay_request("onboard lee.codex"), ("onboard", "lee.codex"))
+        for command in (None, "", "onboard", "onboard lee.codex x", "onboard  lee.codex", "onboard\tlee.codex",
+                        " onboard lee.codex"):
+            with self.subTest(command=command):
+                word, participant = session.relay_request(command)
+                self.assertTrue(word is None or participant == "" or word == "")
+
+    def test_main_relay_mode_passes_the_named_participant_and_word_limit(self):
+        self.assertEqual(self.main(["--relay", "--words", "onboard,document"], "document lee.claude"),
+                         ("document", "lee.claude", ("onboard", "document"), "relay"))
+        self.assertEqual(self.main(["--participant", "lee.codex"], "ask"),
+                         ("ask", "lee.codex", session.WORDS, "ssh"))
+        self.assertEqual(self.main(["--relay"], "ask"), (None, None, session.WORDS, "relay"))
+
+    def test_relay_and_participant_are_exclusive_and_one_is_required(self):
+        for argv in ([], ["--relay", "--participant", "x"], ["--words", "onboard"]):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit):
+                with contextlib.redirect_stderr(io.StringIO()):
+                    session.main(argv)
+
+    def test_word_limit_must_be_a_subset_of_the_session_words(self):
+        self.assertEqual(session.parse_words("onboard,document"), ("onboard", "document"))
+        for value in ("bash", "ask,ask", "onboard,plan", "onboard,", ",ask"):
+            with self.subTest(value=value), self.assertRaises(SystemExit):
+                session.parse_words(value)
+
+    def call_relay(self, word, participant="lee.claude", stdin="", words=("onboard", "document")):
+        out = io.StringIO()
+        code = session.run(word, participant, io.StringIO(stdin), out, config_loader=lambda: self.config,
+                           policy_factory=lambda c: session.Policy(c, run=self.verifier()), words=words,
+                           channel="relay")
+        return code, out.getvalue()
+
+    def test_words_left_off_the_relay_key_are_refused_before_anything_runs(self):
+        code, text = self.call_relay("ask", stdin=json.dumps({"message": "hello"}))
+        self.assertEqual((code, json.loads(text)), (1, {"error": "operation_not_permitted"}))
+        for participant in (None, "", "Lee Codex", "../x", "a;b"):
+            with self.subTest(participant=participant):
+                code, text = self.call_relay("onboard", participant=participant)
+                self.assertEqual(json.loads(text), {"error": "participant_not_configured"})
+        self.assertEqual(self.verifier_calls, [])
+
+    def test_relay_onboard_names_the_participant_and_no_ssh_alias(self):
+        code, text = self.call_relay("onboard")
+        self.assertEqual(code, 0)
+        self.assertTrue(text.startswith("BMD Guest onboarding for participant lee.claude\n"))
+        self.assertNotIn("ssh bmd-guest", text)
+        self.assertIn('the "document" operation of your connection', text)
+        self.assertIn("STEP 0: VERIFY YOUR OWN LOCAL POLICY COPY", text)
+        code, text = self.call("onboard")
+        self.assertIn("ssh bmd-guest document", text)
 
 
 class FakeBroker:
