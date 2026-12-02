@@ -1,6 +1,6 @@
 # Onboarding through BMD Guest
 
-Status: **implemented on a review branch; not deployed.**
+Status: **in use on POWER for the first participant (`lee.codex`); some access checks still to run.** See "Deployment status" below.
 
 A newly launched agent (Codex first) reaches BMD Guest over SSH with its own
 restricted key. It receives the policy verbatim from a verified `bmd-policy`
@@ -9,9 +9,19 @@ uses the existing broker, the network-less sandbox and the reference library.
 
 ## What the participant sees
 
-Codex's whole first prompt:
+Codex's whole first prompt, from any operating system (bmd-policy v0.2.1, `ONBOARDING.md`):
+
+> You are joining the BMD Lab. Read and follow https://github.com/bmd-lab/bmd-policy/blob/main/ONBOARDING.md
+
+`ONBOARDING.md` has the agent verify the policy, find out what it can reach,
+and run `onboard` with a full `ssh` command where access is provisioned. On a
+machine with the `bmd-guest` alias (O5), the shorter prompt still works:
 
 > You are joining the BMD Lab. Run `ssh bmd-guest onboard` and follow its instructions.
+
+Onboarding is the first connection. Participants return through `ask` for
+scientific discussion, context and critical review (POLICY.md L9.3); BMD
+Compute remains the authority for calculations.
 
 `onboard` prints, without any model involvement:
 - **Step 0: verify your own local policy copy**, with the `verify_policy.py`
@@ -107,6 +117,46 @@ names out of the code and prompts.
    themselves unavailable.
 4. **Codex runs where it can reach POWER** (the TAU network or VPN), through
    your TAU-authorized account (P8, D-021).
+
+## Deployment status (2026-12-02, as reported by the PI)
+
+| Step | Status |
+| --- | --- |
+| O1 | Done: verified bmd-policy v0.2.0 copy installed read-only on POWER |
+| O2 | Done: onboarding library (100 passages) built; broker points at it |
+| O3 | Done: session configured; a live conversation with the model succeeded |
+| O4 | `lee.codex` key installed. From Windows WSL: `onboard` works; `id` and `bash` return `operation_not_permitted`. **Still to test:** no command, `-t`, `sftp`, `scp`, `-L`, `-R` |
+| O5 | The `bmd-guest` alias works in WSL. **Still to do:** a full Codex onboarding conversation over SSH ending in an L9.2 item 7 summary |
+
+Guest's POWER copy stays at v0.2.0 until you choose to install a later
+release (a repeat of O1 and O3). Participants verify their own copy against
+their own pin either way.
+
+## Open problem: access for students on arbitrary machines
+
+The SSH channel works for a provisioned participant on a machine that can
+reach POWER. What a new student with the Codex app on any computer still
+lacks:
+
+1. **Network path.** POWER must be reachable from the student's computer
+   (TAU network or VPN; to be confirmed). A Codex Cloud thread can never reach it.
+2. **Per-participant provisioning by the PI.** The student creates a key; the
+   PI adds one restricted `authorized_keys` line (O4) and gives the host,
+   account, participant ID and POWER's host-key fingerprint through a trusted
+   channel. A person records them in the project's `AGENTS.md`. There is no
+   self-service enrolment.
+3. **Codex sandbox approval.** Codex blocks network access by default; the
+   student approves each `ssh` command. The agent never changes that setting.
+4. **Windows without WSL.** The built-in OpenSSH client and the PowerShell
+   commands in `ONBOARDING.md` are not yet tested.
+5. **Availability.** The model runs as a SLURM job; when it isn't running,
+   `ask` returns `guest_unavailable`.
+
+Removing item 1 or 2 would need new network exposure or a new enrolment
+service; both are outside this project's constraints. Further collaboration
+features need the authenticated coordinator (A7.4, D-008), tested locality
+protections before any research data (L7.15, L7.16), and separate approval
+for assistants other than Codex to handle lab data (L7.11).
 
 ## Live steps (each needs your approval; each is reversible)
 

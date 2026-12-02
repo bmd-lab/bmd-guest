@@ -17,8 +17,8 @@ Runs Gemma 4 26B A4B (Apache 2.0) under vLLM on one full H100 as a long-lived, s
 - System prompt: supplied by the client in the `system` message (`system_prompt.txt`). When the read-only tools are active, the runtime appends `prompts/tool_protocol.txt`.
 - Reference library: built offline by an operator, read-only at runtime (see `docs/reference-library.md`)
 - Read-only tool runtime: `bmd_guest/runtime.py`, started in a network-less bubblewrap sandbox by `deploy/power/bmd_guest_broker.py`. Its only exits are the model and the VM gate.
-- Onboarding: participants (Codex first) reach BMD Guest with a restricted SSH key, receive verified policy text verbatim and converse with Gemma (`docs/onboarding.md`; not deployed)
-- Deployment plan, checks, acceptance tests and rollback: `docs/infrastructure-requirements.md` (not yet provisioned)
+- Onboarding: participants (Codex first) reach BMD Guest with a restricted SSH key, receive verified policy text verbatim and converse with the model (`docs/onboarding.md`; in use on POWER for the first participant, from WSL)
+- Deployment plan, checks, acceptance tests and rollback: `docs/infrastructure-requirements.md` (S1–S4 carried out on POWER)
 
 ## Quick start
 

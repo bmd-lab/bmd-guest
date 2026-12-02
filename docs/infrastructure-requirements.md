@@ -1,8 +1,9 @@
 # Read-only deployment plan for BMD Guest
 
-Status: **proposal. Nothing here is provisioned.** No production service,
-SSH key, credential, permission or SLURM job is changed until the PI approves
-the live steps in §4.
+Status: **S1–S4 and the onboarding steps O1–O4 (`docs/onboarding.md`) have
+been carried out on POWER; S5–S8 have not been reported as done.** No further
+production service, SSH key, credential, permission or SLURM job is changed
+until the PI approves the remaining live steps in §4.
 
 Scope decision (PI, 2026-12-01): BMD Compute keeps listening on
 `0.0.0.0:8000` for human users behind the university network and VPN. Its
