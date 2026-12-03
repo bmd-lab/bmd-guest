@@ -6,7 +6,8 @@ bubblewrap with every namespace unshared (no network interface except
 loopback), no credentials and only read-only binds, then serves exactly two
 request kinds from the sandbox over a pipe:
 
-    chat  -> POST <vllm_url>/v1/chat/completions (configured model, JSON mode)
+    chat  -> POST <model_url>/v1/chat/completions (configured model, JSON mode; any
+             OpenAI-compatible chat server, so the model can be replaced)
     gate  -> ssh -T ... -i <gate key> <vm_user>@<vm_host> identity|capabilities|plan
 
 Everything else ends the session. The broker re-validates every request, so a
@@ -48,12 +49,16 @@ _SAFE_PATH = re.compile(r"/[A-Za-z0-9._/+@-]*\Z")
 # to send terminal escape sequences to the person reading the answer.
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 CONFIG_FIELDS = {
-    "vllm_url": str, "model": str, "max_tokens": int, "temperature": (int, float),
+    "model_url": str, "model": str, "max_tokens": int, "temperature": (int, float),
     "vm_host": str, "vm_user": str, "gate_key": str, "known_hosts": str,
     "bwrap": str, "ssh": str, "runtime_env": str, "runtime_python": str, "bmd_guest_checkout": str,
     "evidence": dict, "library": (str, type(None)), "credential_paths": list, "protected_paths": list,
     "max_steps": int, "timeout_s": int,
 }
+# Optional fields and their defaults. "vllm_url" is the earlier name of
+# "model_url", still accepted so existing configurations keep working.
+OPTIONAL_FIELDS = {"context_chars": 90000}
+LEGACY_NAMES = {"vllm_url": "model_url"}
 PATH_FIELDS = ("gate_key", "known_hosts", "bwrap", "ssh", "runtime_env", "runtime_python", "bmd_guest_checkout")
 
 
@@ -67,12 +72,26 @@ def load_config(path):
             config = json.load(handle)
     except (OSError, ValueError):
         raise BrokerError("broker_not_configured") from None
-    if type(config) is not dict or set(config) != set(CONFIG_FIELDS):
+    if type(config) is not dict:
         raise BrokerError("broker_not_configured")
+    for old, new in LEGACY_NAMES.items():
+        if old in config:
+            if new in config:
+                raise BrokerError("broker_not_configured")
+            config[new] = config.pop(old)
+    for key, default in OPTIONAL_FIELDS.items():
+        if type(config.get(key, default)) is not int:
+            raise BrokerError("broker_not_configured")
+    optional = {key: config.pop(key, default) for key, default in OPTIONAL_FIELDS.items()}
+    if set(config) != set(CONFIG_FIELDS):
+        raise BrokerError("broker_not_configured")
+    if not 8000 <= optional["context_chars"] <= 1_000_000:
+        raise BrokerError("broker_not_configured")
+    config.update(optional)
     for key, kind in CONFIG_FIELDS.items():
         if not isinstance(config[key], kind) or isinstance(config[key], bool):
             raise BrokerError("broker_not_configured")
-    if (_URL.fullmatch(config["vllm_url"]) is None or _HOST.fullmatch(config["vm_host"]) is None
+    if (_URL.fullmatch(config["model_url"]) is None or _HOST.fullmatch(config["vm_host"]) is None
             or _USER.fullmatch(config["vm_user"]) is None
             or not 1 <= config["max_tokens"] <= 8192 or not 1 <= config["max_steps"] <= 64
             or not 10 <= config["timeout_s"] <= 7200):
@@ -178,7 +197,8 @@ def sandbox_argv(config, data_fds, expected_user):
              "-m", "bmd_guest.runtime",
              "--system-prompt", "/opt/bmd-guest/system_prompt.txt",
              "--tool-prompt", "/opt/bmd-guest/prompts/tool_protocol.txt",
-             "--max-steps", str(config["max_steps"]), "--expected-user", expected_user] + runtime_args
+             "--max-steps", str(config["max_steps"]), "--context-chars", str(config["context_chars"]),
+             "--expected-user", expected_user] + runtime_args
     return argv
 
 
@@ -242,7 +262,7 @@ def chat(config, messages, opener=_OPENER):
     body = json.dumps({"model": config["model"], "messages": messages, "max_tokens": config["max_tokens"],
                        "temperature": config["temperature"],
                        "response_format": {"type": "json_object"}}).encode("utf-8")
-    request = urllib.request.Request(config["vllm_url"] + "/v1/chat/completions", data=body, method="POST",
+    request = urllib.request.Request(config["model_url"] + "/v1/chat/completions", data=body, method="POST",
                                      headers={"Content-Type": "application/json"})
     try:
         with opener.open(request, timeout=600) as response:

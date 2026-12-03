@@ -2,7 +2,7 @@
 
 Each step is approved separately, has its own acceptance test, and can be
 undone on its own. Nothing touches BMD Compute's listener, the running
-vLLM/Gemma job or its project directory (`/bmd/bmdguest/projects/bmd-guest`),
+model-serving job or its project directory (`/bmd/bmdguest/projects/bmd-guest`),
 or any existing key or token. The new runtime lives in a separate directory.
 
 `<…>` values come from the read-only checks (S1).
@@ -119,7 +119,7 @@ command, `-t`, `sftp`, `scp`, `-L` and `-R` are all refused.
 *Undo:* remove the line (or restore the backup) and delete `~/.bmd-guest`
 on POWER.
 
-## S8. Full read-only Gemma
+## S8. Full read-only BMD Guest
 
 Set `gate_key` and `known_hosts` in the broker config. Re-run the escape
 probe (S3). Then hold a real scientific conversation that uses

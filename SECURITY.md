@@ -1,6 +1,6 @@
 # Strict read-only boundary
 
-BMD Guest/Gemma may retrieve capabilities, inspect evidence, request
+BMD Guest (whatever model it uses) may retrieve capabilities, inspect evidence, request
 non-submitting scientific plans, diagnose and recommend. It has no authority to
 change the BMD ecosystem. Changes are human-directed work on GitHub and require
 explicit PI review and approval before deployment. The model cannot publish an

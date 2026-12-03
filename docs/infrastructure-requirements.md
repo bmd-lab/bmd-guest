@@ -8,7 +8,7 @@ until the PI approves the remaining live steps in §4.
 Scope decision (PI, 2026-12-01): BMD Compute keeps listening on
 `0.0.0.0:8000` for human users behind the university network and VPN. Its
 listener, browser routes and authentication are **not** changed by this
-project. The goal is narrower: Gemma's runtime must be technically incapable
+project. The goal is narrower: BMD Guest's model runtime must be technically incapable
 of modifying the research environment, even though it runs inside that
 trusted network.
 
@@ -103,14 +103,14 @@ changes. Compute and the vLLM job keep running untouched.
    commit and record their SHA-256. Anyone who can log in as `bmdguest` or
    `leeburton` could change them, but such a person already has those
    accounts' full rights.
-3. **The vLLM node changes on requeue.** When it moves, `vllm_url` in the
+3. **The model server's node changes on requeue.** When it moves, `model_url` in the
    broker config must be updated. This is operational, not a security issue:
    a wrong URL just fails.
 4. **Access is single-user.** In this first version, people ask questions by
    running the broker as `bmdguest`. Wider access is a later design step.
 5. **Accepted by PI decision:** BMD Compute's browser routes stay reachable
    on the trusted network without application login, and the vLLM endpoint
-   has no API key (optional O1). Neither gives Gemma a path, because the
+   has no API key (optional O1). Neither gives the model a path, because the
    runtime has no network.
 
 ## 3. Read-only checks to run first
@@ -189,7 +189,7 @@ echo 'restrict,command="/usr/bin/python3 -I <HOME>/bmd-guest-gate/bmd_guest_gate
 **L4, POWER (`bmdguest`):** check out the reviewed commit to
 `/bmd/bmdguest/projects/bmd-guest`. Build the library into a dated directory
 (`docs/reference-library.md`). Write `~/.config/bmd-guest/broker.json` (mode
-600) with: `vllm_url`, `model`, `max_tokens`, `temperature`, `vm_host`,
+600) with: `model_url` (earlier name `vllm_url`), `model`, `max_tokens`, `temperature`, `context_chars` (optional), `vm_host`,
 `vm_user`, `gate_key`, `known_hosts`, `bwrap`, `ssh`, `runtime_env`,
 `runtime_python`, `bmd_guest_checkout`, `evidence` (alias → approved results
 directory), `library`, `credential_paths` (execution token,

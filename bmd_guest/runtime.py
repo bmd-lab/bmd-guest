@@ -30,7 +30,8 @@ from .readonly_protocol import (
 
 DEFAULT_MAX_STEPS = 16
 MAX_RESULT_CHARS = 20000
-MAX_CONVERSATION_CHARS = 90000
+MAX_CONVERSATION_CHARS = 90000          # default; set per model with the broker's context_chars
+MIN_CONTEXT_CHARS, MAX_CONTEXT_LIMIT = 8000, 1_000_000
 MAX_LINE_BYTES = 16 * 1024 * 1024
 OMITTED = "[Earlier tool result omitted to fit the context window.]"
 OMITTED_TURN = "[Earlier conversation turn omitted to fit the context window.]"
@@ -134,19 +135,20 @@ def execute(request, channel, evidence, library):
     return {"ok": False, "error": "operation_not_exposed"}
 
 
-def _fit(messages, keep_from=None):
+def _fit(messages, keep_from=None, limit=MAX_CONVERSATION_CHARS):
     """Drop the oldest tool results first, then the oldest earlier
-    conversation turns, until the conversation fits. The system prompt and
+    conversation turns, until the conversation fits `limit` characters (set
+    for the configured model's context window). The system prompt and
     everything from index `keep_from` (the current question) are kept."""
     total = sum(len(message["content"]) for message in messages)
     for message in messages:
-        if total <= MAX_CONVERSATION_CHARS:
+        if total <= limit:
             break
         if message["role"] == "user" and message["content"].startswith(TOOL_RESULT_PREFIX):
             total -= len(message["content"]) - len(OMITTED)
             message["content"] = OMITTED
     for message in messages[1:keep_from]:
-        if total <= MAX_CONVERSATION_CHARS:
+        if total <= limit:
             break
         if message["content"] not in (OMITTED, OMITTED_TURN):
             total -= len(message["content"]) - len(OMITTED_TURN)
@@ -180,13 +182,13 @@ def _result_message(request, result):
 
 
 def run_session(question, channel, system_prompt, evidence=None, library=None,
-                max_steps=DEFAULT_MAX_STEPS, history=None):
+                max_steps=DEFAULT_MAX_STEPS, history=None, context_chars=MAX_CONVERSATION_CHARS):
     earlier = validate_history(history)
     messages = [{"role": "system", "content": system_prompt}] + earlier + [{"role": "user", "content": question}]
     keep_from = 1 + len(earlier)
     searched, rechecked = False, False
     for step in range(max_steps):
-        content = channel.call({"op": "chat", "messages": _fit(messages, keep_from)})["content"]
+        content = channel.call({"op": "chat", "messages": _fit(messages, keep_from, context_chars)})["content"]
         messages.append({"role": "assistant", "content": content})
         try:
             turn = parse_model_turn(content.strip())
@@ -207,7 +209,7 @@ def run_session(question, channel, system_prompt, evidence=None, library=None,
     messages.append({"role": "user", "content":
                      'The tool budget is used up. Reply now with {"final": {"text": ...}} using what you have, '
                      "and say what evidence is still missing."})
-    content = channel.call({"op": "chat", "messages": _fit(messages, keep_from)})["content"]
+    content = channel.call({"op": "chat", "messages": _fit(messages, keep_from, context_chars)})["content"]
     try:
         turn = parse_model_turn(content.strip())
     except PolicyError:
@@ -224,6 +226,8 @@ def _parse_args(argv):
     parser.add_argument("--evidence", action="append", default=[], metavar="ALIAS=DIR")
     parser.add_argument("--library")
     parser.add_argument("--max-steps", type=int, default=DEFAULT_MAX_STEPS)
+    parser.add_argument("--context-chars", type=int, default=MAX_CONVERSATION_CHARS,
+                        help="conversation budget in characters, sized for the configured model's context window")
     parser.add_argument("--credential-path", action="append", default=[])
     parser.add_argument("--protected-path", action="append", default=[])
     parser.add_argument("--expected-user")
@@ -265,8 +269,10 @@ def main(argv=None, reader=None, writer=None):
             if type(context) is not str or len(context) > MAX_CONTEXT_CHARS:
                 raise BrokerError("question_invalid")
             system_prompt = system_prompt.rstrip() + "\n\n" + context.rstrip() + "\n"
+        if not MIN_CONTEXT_CHARS <= args.context_chars <= MAX_CONTEXT_LIMIT:
+            raise BrokerError("configuration_invalid")
         answer = run_session(first["text"], channel, system_prompt, evidence, library, args.max_steps,
-                             history=first.get("history"))
+                             history=first.get("history"), context_chars=args.context_chars)
     except BrokerError as error:
         channel.emit({"op": "abort", "error": str(error), "findings": []})
         return 1

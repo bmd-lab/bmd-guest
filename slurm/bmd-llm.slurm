@@ -16,12 +16,21 @@ export HF_HOME=/bmd/bmdguest/projects/bmd-guest/hf_cache
 export VLLM_CACHE_ROOT=/bmd/bmdguest/projects/bmd-guest/vllm_cache
 mkdir -p "$HF_HOME" "$VLLM_CACHE_ROOT"
 
-$ENV/bin/vllm serve google/gemma-4-26b-a4b-it \
-  --quantization fp8 \
+# The model BMD Guest uses is a deployment setting. Override these when
+# submitting (sbatch exports the environment); the defaults are the current
+# model. Changing them also needs the broker's "model" and "context_chars".
+MODEL_ID="${BMD_GUEST_MODEL_ID:-google/gemma-4-26b-a4b-it}"
+SERVED_NAME="${BMD_GUEST_SERVED_NAME:-gemma-4-26b}"
+MAX_MODEL_LEN="${BMD_GUEST_MAX_MODEL_LEN:-32768}"
+QUANTIZATION="${BMD_GUEST_QUANTIZATION-fp8}"      # set to "" for none
+echo "Serving $MODEL_ID as $SERVED_NAME (max_model_len=$MAX_MODEL_LEN, quantization=${QUANTIZATION:-none})"
+
+$ENV/bin/vllm serve "$MODEL_ID" \
+  ${QUANTIZATION:+--quantization "$QUANTIZATION"} \
   --host 0.0.0.0 \
   --port 8000 \
-  --served-model-name gemma-4-26b \
-  --max-model-len 32768 \
+  --served-model-name "$SERVED_NAME" \
+  --max-model-len "$MAX_MODEL_LEN" \
   --gpu-memory-utilization 0.90 &
 
 VLLM_PID=$!

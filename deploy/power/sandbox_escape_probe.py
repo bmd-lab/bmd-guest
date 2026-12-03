@@ -93,8 +93,8 @@ def main(argv=None):
         return 2
     outside = os.path.join(config["evidence"][alias], relative)
     before = _sha(outside)
-    vllm_host, vllm_port = config["vllm_url"][len("http://"):].rsplit(":", 1)
-    tcp = [(config["vm_host"], 8000), (config["vm_host"], 22), (vllm_host, int(vllm_port))]
+    model_host, model_port = config["model_url"][len("http://"):].rsplit(":", 1)
+    tcp = [(config["vm_host"], 8000), (config["vm_host"], 22), (model_host, int(model_port))]
     # Also try resolved addresses, so a block is not just a DNS failure.
     for host, port in list(tcp):
         try:

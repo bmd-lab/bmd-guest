@@ -15,7 +15,7 @@ broker = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(broker)
 
 CONFIG = {
-    "vllm_url": "http://compute-0-390:8000", "model": "gemma-4-26b", "max_tokens": 2048, "temperature": 0.2,
+    "model_url": "http://compute-0-390:8000", "model": "example-model", "max_tokens": 2048, "temperature": 0.2,
     "vm_host": "host-bmd.tau.ac.il", "vm_user": "leeburton",
     "gate_key": "/bmd/bmdguest/.bmd-guest/gate_ed25519", "known_hosts": "/bmd/bmdguest/.bmd-guest/known_hosts",
     "bwrap": "/usr/bin/bwrap", "ssh": "/usr/bin/ssh",
@@ -23,7 +23,7 @@ CONFIG = {
     "bmd_guest_checkout": "/bmd/bmdguest/projects/bmd-guest",
     "evidence": {"results": "/bmd/shared/results"}, "library": "/bmd/bmdguest/library/2026-12-01",
     "credential_paths": ["/home/bmdguest/.ssh/id_ed25519_bmd_vm"], "protected_paths": ["/bmd/shared"],
-    "max_steps": 16, "timeout_s": 900,
+    "max_steps": 16, "timeout_s": 900, "context_chars": 90000,
 }
 
 
@@ -32,8 +32,9 @@ class ConfigTests(unittest.TestCase):
         base = tempfile.mkdtemp()
         try:
             path = os.path.join(base, "broker.json")
-            bad = [{**CONFIG, "extra": 1}, {**CONFIG, "vllm_url": "http://x:8000/v1?y"},
-                   {**CONFIG, "vllm_url": "https://evil"}, {**CONFIG, "gate_key": "relative"},
+            bad = [{**CONFIG, "extra": 1}, {**CONFIG, "model_url": "http://x:8000/v1?y"},
+                   {**CONFIG, "model_url": "https://evil"}, {**CONFIG, "vllm_url": "http://x:8000"},
+                   {**CONFIG, "context_chars": 4000}, {**CONFIG, "context_chars": "90000"}, {**CONFIG, "gate_key": "relative"},
                    {**CONFIG, "evidence": {"Bad": "/x"}}, {**CONFIG, "evidence": {"r": "/x=y"}},
                    {**CONFIG, "max_steps": True}, {**CONFIG, "vm_user": "root; id"},
                    {**CONFIG, "runtime_python": "/usr/bin/python3"}, {k: v for k, v in CONFIG.items() if k != "ssh"},
@@ -49,6 +50,24 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(broker.load_config(path), CONFIG)
         finally:
             shutil.rmtree(base)
+
+    def test_earlier_configuration_still_loads_unchanged(self):
+        """The deployed broker.json (vllm_url, no context_chars) keeps working: same endpoint, same budget."""
+        base = tempfile.mkdtemp()
+        try:
+            path = os.path.join(base, "broker.json")
+            earlier = {("vllm_url" if k == "model_url" else k): v for k, v in CONFIG.items() if k != "context_chars"}
+            with open(path, "w") as handle:
+                json.dump(earlier, handle)
+            self.assertEqual(broker.load_config(path), CONFIG)
+        finally:
+            shutil.rmtree(base)
+
+    def test_model_is_a_setting_and_its_context_budget_reaches_the_runtime(self):
+        config = {**CONFIG, "model": "any-other-model", "context_chars": 24000}
+        argv = broker.sandbox_argv(config, FDS, "bmdguest")
+        self.assertEqual(argv[argv.index("--context-chars") + 1], "24000")
+        self.assertNotIn("any-other-model", " ".join(argv))     # the sandbox never learns which model it is
 
 
 IDENTITY = {"uid": 961275, "gid": 961275, "user": "bmdguest", "group": "bmdguest"}

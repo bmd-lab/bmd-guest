@@ -1,6 +1,6 @@
 # BMD Guest development boundary
 
-BMD Guest/Gemma is an observer and adviser. It has no authority to change any
+BMD Guest (whatever model it uses) is an observer and adviser. It has no authority to change any
 BMD repository, file, configuration, credential, service, workflow, result or
 running calculation. Recommendations may be written in conversation; the model
 cannot apply them, open write-capable tools, delegate implementation or deploy.

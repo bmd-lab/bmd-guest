@@ -3,6 +3,7 @@
 import json
 import pathlib
 import re
+import subprocess
 import unittest
 
 from bmd_guest.readonly_protocol import Operation, ReadRequest, Advice, parse_model_turn
@@ -50,6 +51,25 @@ class PromptTests(unittest.TestCase):
             for name in names:
                 with self.subTest(file=path.name, name=name):
                     self.assertNotIn(name, text)
+
+    def test_model_is_named_only_in_deployment_settings_and_dated_records(self):
+        """BMD Guest is the service identity. The current model may be named only where the
+        deployment is described or a dated record says what was used; never in code, prompts,
+        tests or protocol documentation."""
+        names = ("gemma", "llama", "qwen", "mistral", "deepseek")
+        allowed = {"README.md", "docs/environment-overview.md", "slurm/bmd-llm.slurm",
+                   "tests/test_retrieval_regression.py",          # dated record of the library run
+                   "docs/security-review-2026-12-01.md",          # dated review; not rewritten
+                   "tests/test_prompts.py"}                        # this guard's own list
+        tracked = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True)
+        for name in tracked.stdout.split():
+            path = ROOT / name
+            if name in allowed or name.startswith("tests/fixtures/") or path.suffix not in (".py", ".txt", ".md", ".json", ".slurm", ".sh"):
+                continue
+            text = path.read_text(encoding="utf-8").lower()
+            for model in names:
+                with self.subTest(file=name, model=model):
+                    self.assertNotIn(model, text)
 
     def test_prompts_fit_the_context_budget(self):
         # 32k-token context: keep the fixed prompt well under ~2.5k tokens (~4 chars/token).

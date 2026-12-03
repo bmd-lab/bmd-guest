@@ -62,7 +62,7 @@ visible. Missing capabilities are reported as missing. Numerical answers from
 the model are not executable decisions.
 
 The runtime, tools, approved knowledge and review tests remain outside model
-weights. Replacing Gemma changes the model adapter, not its access rights.
+weights. Replacing the model changes a broker setting, not its access rights.
 
 ## Review and release sequence
 

@@ -69,13 +69,13 @@ class LiveSandboxIdentityTests(unittest.TestCase):
         with open(self.secret, "w") as handle:
             handle.write("SECRET")
         self.config = {
-            "vllm_url": "http://127.0.0.1:9", "model": "m", "max_tokens": 64, "temperature": 0.0,
+            "model_url": "http://127.0.0.1:9", "model": "m", "max_tokens": 64, "temperature": 0.0,
             "vm_host": "host-bmd.tau.ac.il", "vm_user": "leeburton",
             "gate_key": self.base + "/gate_ed25519", "known_hosts": self.base + "/known_hosts",
             "bwrap": BWRAP, "ssh": "/usr/bin/ssh", "runtime_env": sys.prefix, "runtime_python": sys.executable,
             "bmd_guest_checkout": str(ROOT), "evidence": {"results": self.base + "/results"}, "library": None,
             "credential_paths": [self.secret], "protected_paths": [self.base],
-            "max_steps": 2, "timeout_s": 60,
+            "max_steps": 2, "timeout_s": 60, "context_chars": 90000,
         }
         real = broker.host_identity()
         self.identity = dict(real, user=CENTRAL_ONLY_NAME)

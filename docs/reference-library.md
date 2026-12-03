@@ -1,6 +1,6 @@
 # Scientific reference library
 
-Gemma searches and reads a curated, versioned library through two read-only
+BMD Guest searches and reads a curated, versioned library through two read-only
 tools, `reference_search` and `reference_read`. Every result carries a
 citation and a page (PDF) or section (Markdown/HTML), so answers can be
 checked against the original.

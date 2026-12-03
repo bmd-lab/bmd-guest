@@ -123,6 +123,16 @@ class LoopTests(unittest.TestCase):
         self.assertEqual(last[1]["content"], "q")
         self.assertIn(OMITTED, [m["content"] for m in last])
 
+    def test_context_budget_follows_the_configured_model(self):
+        big = "x" * 15000
+        with open(os.path.join(self.base, "big.out"), "w") as handle:
+            handle.write(big)
+        replies = [tool("evidence_read", root="results", path="big.out")] * 3 + [final("ok")]
+        broker = FakeBroker(replies)
+        run_session("q", broker, "SYSTEM", self.evidence, max_steps=10, context_chars=20000)
+        for request in broker.requests:
+            self.assertLessEqual(sum(len(m["content"]) for m in request["messages"]), 20000)
+
     def test_system_prompt_substitutes_roots(self):
         prompt = build_system_prompt("BASE", "Roots: @@EVIDENCE_ROOTS@@", ["results", "scratch"])
         self.assertIn("Roots: results, scratch", prompt)

@@ -4,7 +4,7 @@ Status: **in use on POWER for the first participant (`lee.codex`); some access c
 
 A newly launched agent (Codex first) reaches BMD Guest over SSH with its own
 restricted key. It receives the policy verbatim from a verified `bmd-policy`
-checkout, then holds an iterative conversation with BMD Guest's model (currently Gemma). That conversation
+checkout, then holds an iterative conversation with BMD Guest. That conversation
 uses the existing broker, the network-less sandbox and the reference library.
 
 ## What the participant sees
@@ -70,8 +70,9 @@ check verifies nothing for the participant. The session keeps the two apart:
 ## Model interchangeability
 
 Nothing in onboarding, policy delivery or the read-only tools depends on a
-particular model. The model is a broker setting (`vllm_url`, `model`; any
-OpenAI-compatible chat endpoint with JSON output). Policy text never passes
+particular model. The model is a broker setting (`model_url`, `model`,
+`context_chars`; any OpenAI-compatible chat endpoint with JSON output; see
+README "Changing the model"). Policy text never passes
 through it, and all enforcement is outside it: sshd, the session's word list,
 policy verification, the broker's two exits, the sandbox and the VM gate.
 Replies name the configured model in `advice.generated_by`. A test keeps model

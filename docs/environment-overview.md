@@ -16,7 +16,7 @@ authoritative for its own methodology.
 | **bmd-check** | Observes and reasons across sources; no action plane | Not a methodology authority | POLICY.md L1.3, A7.2 |
 | **bmd-store** | Curated supporting evidence, datasets and tools | Curated evidence; it does not define methodology | POLICY.md L1.3 |
 | **bmd-help** | Teaching material for people | Not a methodology authority | POLICY.md L1.3 |
-| **BMD Guest** | The lab's read-only assistant: Gemma 4 26B A4B (FP8) served by vLLM on one H100 in a self-requeuing 7-day SLURM job | Nothing: its output is unreviewed advice (AI_AGENTS.md A7.3, A7.6) | `README.md`, `slurm/bmd-llm.slurm`, this repository |
+| **BMD Guest** | The lab's central scientific AI agent, read-only. Its model is a deployment setting (currently Gemma 4 26B A4B, FP8, served by vLLM on one H100 in a self-requeuing 7-day SLURM job) | Nothing: its output is unreviewed advice (AI_AGENTS.md A7.3, A7.6) | `README.md`, `slurm/bmd-llm.slurm`, this repository |
 | **bmd-policy** | The lab's policy repository: plain text, MIT, versioned with a manifest | Group policy | POLICY.md L8.5 (D-010) |
 
 ## BMD Compute in practice

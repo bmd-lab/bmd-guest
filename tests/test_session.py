@@ -149,7 +149,7 @@ class LocalCopyDistinctionTests(Fixture):
         self.assertNotIn("policy", reply)
         self.assertIn("independently verified local copy", reply["guest_policy_copy"]["note"])
 
-    def test_gemma_is_told_not_to_treat_the_copy_as_verification(self):
+    def test_model_is_told_not_to_treat_the_copy_as_verification(self):
         text = " ".join((ROOT / "prompts" / "onboarding.txt").read_text().split())
         for phrase in ("convenience copy", "Never say or imply that it does",
                        "ask whether they have verified their local copy", "you cannot check it"):
@@ -250,7 +250,7 @@ class FakeBroker:
     def load_config(self, path):
         if self.fail:
             raise self.BrokerError("broker_not_configured")
-        return {"model": "gemma-4-26b", "evidence": {"results": "/bmd/shared/results"},
+        return {"model": "example-model", "evidence": {"results": "/bmd/shared/results"},
                 "bmd_guest_checkout": str(ROOT)}
 
     def serve(self, config, message, **kwargs):
@@ -270,7 +270,7 @@ class AskTests(Fixture):
         self.assertEqual(set(reply), {"participant", "guest_policy_copy", "advice", "conversation"})
         self.assertEqual(reply["guest_policy_copy"]["manifest_digest"], self.config["manifest_digest"])
         self.assertIn("not authoritative", reply["advice"]["status"])
-        self.assertEqual(reply["advice"]["generated_by"], "BMD Guest, gemma-4-26b")
+        self.assertEqual(reply["advice"]["generated_by"], "BMD Guest, example-model")
         self.assertEqual(reply["conversation"][-1], {"role": "assistant", "content": broker.answer})
 
     def test_channel_has_no_evidence_and_no_plan(self):
