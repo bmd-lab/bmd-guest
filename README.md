@@ -23,6 +23,10 @@ The model is served by an OpenAI-compatible chat server on one full H100, as a l
 - Onboarding: participants (Codex first) reach BMD Guest with a restricted SSH key, receive verified policy text verbatim and converse with the model (`docs/onboarding.md`; in use on POWER for the first participant, from WSL)
 - Deployment plan, checks, acceptance tests and rollback: `docs/infrastructure-requirements.md` (S1–S4 carried out on POWER)
 
+Read-only scientific planning has a separate participant entrypoint; see
+[planning channel and deployment checks](docs/planning-channel.md). This review
+change does not activate it or widen the onboarding/relay channel.
+
 ## Changing the model
 
 Nothing in the onboarding protocol, the relay, authentication, client

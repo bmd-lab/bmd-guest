@@ -231,7 +231,7 @@ def _trim(conversation, limit_messages, limit_chars):
     return conversation
 
 
-def ask(policy, participant, request, broker, broker_config_path, serve_kwargs=None):
+def ask(policy, participant, request, broker, broker_config_path, serve_kwargs=None, *, planning=False):
     if set(request) - {"message", "conversation"} or "message" not in request:
         raise SessionError("request_invalid")
     message = request["message"]
@@ -245,7 +245,7 @@ def ask(policy, participant, request, broker, broker_config_path, serve_kwargs=N
         raise SessionError("conversation_invalid") from None
     try:
         config = broker.load_config(broker_config_path)
-        with open(os.path.join(config["bmd_guest_checkout"], "prompts", "onboarding.txt"), encoding="utf-8") as handle:
+        with open(os.path.join(config["bmd_guest_checkout"], "prompts", "planning.txt" if planning else "onboarding.txt"), encoding="utf-8") as handle:
             template = handle.read()
     except (broker.BrokerError, OSError):
         raise SessionError("guest_not_configured") from None
@@ -255,7 +255,8 @@ def ask(policy, participant, request, broker, broker_config_path, serve_kwargs=N
                .replace("@@L9@@", (policy.section(9) or "(This policy version has no onboarding section.)").rstrip()))
     sink = _Sink()
     code, answer = broker.serve(config, message, history=conversation, context=context,
-                                gate_words=ONBOARDING_GATE_WORDS, out=sink, **(serve_kwargs or {}))
+                                gate_words=(frozenset({"identity", "capabilities", "plan"}) if planning
+                                            else ONBOARDING_GATE_WORDS), out=sink, **(serve_kwargs or {}))
     if answer is None:
         raise SessionError("guest_unavailable" if code == 1 else "guest_refused_to_start")
     updated = conversation + [{"role": "user", "content": message}, {"role": "assistant", "content": answer}]
