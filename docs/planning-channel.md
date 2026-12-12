@@ -84,6 +84,39 @@ with recorded Compute responses). `tools/planning_grounding.py` checks an
 answer against the tool results the model received; use it on live replies.
 Fixtures and provenance: `tests/fixtures/compute_api_v1_f428ed0/README.md`.
 
+## Scientific scope: does the plan answer the question?
+
+On 12 Dec 2026, live acceptance of milestone 1 (deployed model, Compute 86bb508)
+produced grounded plans with correct digests, rule ids and resources. Review
+still found three reasoning failures that the grounding check could not see:
+
+- the relaxed energy of a one-formula-unit cell with a ferromagnetic start was
+  presented as a ground-state energy;
+- a goal that no Desired Output provides was given a substitute plan and a
+  post-processing route;
+- physics omitted as unsupported was softened into "a qualitative estimate".
+
+`prompts/planning.txt` now asks the model, once it has a plan, to say what the
+plan computes and to answer "Does this plan answer your question?" with yes,
+only under stated conditions, or no. It gives general checks for an
+unsupported quantity (no substitute plan, no derivation claim), the structure
+as Compute reports it, ordered and magnetic states (commensurate orderings,
+initial moments from `scientific_inputs`, no ground-state claim without a
+comparison), and omitted or unsupported physics (a different model, not an
+approximation). Physical reasoning must be labelled as the model's inference
+and is never presented as a Compute rule. The guidance names no material,
+element or quantity, and a test enforces this. Compute remains the only
+methodology authority. There is no new tool, runtime code or gate word.
+
+`tools/planning_grounding.py` now also reports these patterns as `scope`
+findings (`ground_state_claim`, `softened_omission`, `derivation_claim`,
+`substitute_plan`), and exits non-zero on them. `tests/test_scientific_scope.py`
+pins them to the real replies in `tests/fixtures/live_planning_20261212/`: the
+three failures are flagged, and the correct HSE06+SOC reply is not. Scripted
+answers that follow the guidance pass both checks on the recorded Compute
+plans. Re-run the four acceptance goals on a live model after deployment.
+Scope findings must then be empty or justified by a reviewer.
+
 ## Apply only after PI approval of the exact review commit and live steps
 
 Use the established S5–S8/L1–L4 mechanisms in
