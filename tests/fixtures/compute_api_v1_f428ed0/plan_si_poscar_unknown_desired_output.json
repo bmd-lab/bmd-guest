@@ -1,0 +1,30 @@
+{
+  "case": "plan_si_poscar_unknown_desired_output",
+  "request": {
+    "body": {
+      "structure": {
+        "format": "poscar",
+        "text": "Si\n5.43\n0.0 0.5 0.5\n0.5 0.0 0.5\n0.5 0.5 0.0\nSi\n2\ndirect\n0.0 0.0 0.0\n0.25 0.25 0.25\n"
+      },
+      "workflow": {
+        "desired_output": "band_gap"
+      }
+    },
+    "method": "POST",
+    "path": "/api/v1/plans",
+    "principal": "bmd-guest-observer"
+  },
+  "response": {
+    "body": {
+      "api_version": "v1",
+      "error": {
+        "code": "calculation_invalid",
+        "diagnostic_code": "unknown_desired_output",
+        "message": "Unknown Desired Output.",
+        "suggestion": "Use one of the Desired Output identifiers offered by BMD Compute."
+      }
+    },
+    "content_type": "application/json",
+    "status": 422
+  }
+}

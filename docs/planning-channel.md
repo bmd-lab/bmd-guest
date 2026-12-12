@@ -29,6 +29,53 @@ does not establish a successful plan: check each response's status and body.
 There is no new daemon, HTTP service, generic tool, scientific implementation,
 quota or model-specific parser. Existing runtime bounds remain in force.
 
+## Plan summaries, section reads and goal guidance (milestone 1)
+
+A full plan can exceed the runtime's 20,000-character tool-result budget (the
+recorded NiO `relaxed_energy` reply is 20,063 characters), and truncation
+drops whatever comes last. `compute_plan` therefore returns a bounded summary
+built by `bmd_guest/plan_summary.py`:
+
+- copied verbatim from Compute: the plan digest and digest version, request
+  and desired output, stages (index, type, theory, modifiers), applied
+  automatic treatments (consideration id, stage indices; the rule id is copied
+  from the method consideration with the same id), omitted treatments with
+  their codes and messages, method considerations (id, status,
+  selection_state, triggers, rule id, policy version), resources, resource
+  selection (sources, basis, explanation, recommendation) and policies;
+- `codes`: every value under a code or diagnostic key anywhere in the plan,
+  with its JSON path;
+- `sections`: every top-level section with its size and whether it is in the
+  summary verbatim, projected or omitted (for example `scientific_inputs`);
+- `absent`: expected fields that the responding Compute did not send. Nothing
+  is filled in. A null that Compute sends is copied as null.
+
+Values are selected, never rewritten, ranked, defaulted or interpreted; the
+tests compare every summary leaf with the plan at the same path. If the
+summary would exceed the budget, descriptive detail, then structure and
+software, are dropped (each stays readable as a section); a last-resort form
+keeps the digest, codes and section list. Compute rejections (HTTP 422 with
+`code`, `diagnostic_code`, `fields`) are passed through whole.
+
+`compute_plan {..., "section": "<name>"}` returns one top-level section
+verbatim with the digest. The runtime keeps each distinct plan request's gate
+reply for the rest of that session (at most eight), so a section read never
+asks Compute again and cannot mix two plans. `section` is removed before the
+gate: the broker's `PLAN_FIELDS`, the gate words and the VM gate are unchanged.
+
+`prompts/planning.txt` now asks the model to map a goal to Compute's
+`desired_outputs`, compare at most three plans when several fit, read
+`new_calculation_admission` before suggesting a method, report closed
+combinations with Compute's `diagnostic_code` and suggest only admitted
+alternatives, repeat experimental/not_validated/not_asserted status as given,
+cite only tool results, and never imply that anything ran or was permitted.
+
+Offline evidence: `tests/test_plan_summary.py` (every recorded f428ed0 plan) and
+`tests/test_planning_scenarios.py` (scripted model on the real planning channel
+with recorded Compute responses). `tools/planning_grounding.py` checks an
+answer against the tool results the model received; use it on live replies.
+Fixtures and provenance: `tests/fixtures/compute_api_v1_f428ed0/README.md`.
+
 ## Apply only after PI approval of the exact review commit and live steps
 
 Use the established S5–S8/L1–L4 mechanisms in
@@ -103,7 +150,12 @@ Record:
 - the model-generated silicon request, HTTP plan status, full plan body and
   server plan digest;
 - the next model input showing receipt of the real plan, and its final answer
-  reporting that same digest correctly.
+  reporting that same digest correctly;
+- for the milestone 1 goals (band gap of Bi2Se3, NiO ground-state energy,
+  HSE06+SOC band structure, a goal with no Desired Output), the output of
+  `tools/planning_grounding.py` on each reply, which must report no findings,
+  and a reviewer's reading of whether closed combinations, alternatives and
+  status words match Compute's.
 
 Retrieve capability sections if the runtime reports truncation. Preserve
 Compute's validation/release caveats. No plan is a scientific result.
