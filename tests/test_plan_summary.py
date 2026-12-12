@@ -276,6 +276,66 @@ class SummaryAcceptanceTests(unittest.TestCase):
                          [{"field": "workflow.desired_output", "problem": "use_structure_search_plans"}])
 
 
+class CapabilityIndexTests(unittest.TestCase):
+    """compute_capabilities without a section: an index instead of a truncated contract."""
+
+    def setUp(self):
+        self.body = load("capabilities.json")["response"]["body"]
+        self.reply = {"ok": True, "operation": "capabilities", "status": 200, "body": self.body}
+
+    def run_capabilities(self, arguments, reply=None):
+        reply = reply or self.reply
+
+        class Gate:
+            def call(self, message):
+                assert message == {"op": "gate", "word": "capabilities", "input": None}
+                return {"ok": True, "reply": reply}
+        action = parse_model_action(json.dumps({"tool": "compute_capabilities", "arguments": arguments}))
+        return action, execute(action, Gate(), None, None)
+
+    def test_recorded_f428ed0_payload_would_have_been_truncated(self):
+        self.assertGreater(plan_summary.size(self.reply), MAX_RESULT_CHARS)
+
+    def test_index_fits_lists_every_section_and_copies_small_ones_verbatim(self):
+        action, result = self.run_capabilities({})
+        self.assertLessEqual(plan_summary.size(result), MAX_RESULT_CHARS)
+        self.assertNotIn(TRUNCATION_MARK, runtime._result_message(action, result))
+        self.assertTrue(result["index"])
+        self.assertIn('"section"', result["note"])
+        self.assertEqual(result["sections"],
+                         [{"section": name, "chars": plan_summary.size(self.body[name])} for name in sorted(self.body)])
+        self.assertEqual(set(result["inline"]),
+                         {"schema_version", "scope", "source", "release_identity", "validation", "contract"})
+        for name, value in result["inline"].items():
+            self.assertEqual(value, self.body[name])
+        self.assertEqual(result["inline"]["validation"]["status"], "not_asserted")
+
+    def test_every_indexed_section_is_readable_verbatim(self):
+        _, index = self.run_capabilities({})
+        for item in index["sections"]:
+            with self.subTest(section=item["section"]):
+                action, result = self.run_capabilities({"section": item["section"]})
+                self.assertEqual(result["value"], self.body[item["section"]])
+                if plan_summary.size(result) <= MAX_RESULT_CHARS:
+                    self.assertNotIn(TRUNCATION_MARK, runtime._result_message(action, result))
+        for name in ("desired_outputs", "new_calculation_admission", "experimental_capabilities", "validation"):
+            action, result = self.run_capabilities({"section": name})
+            self.assertNotIn(TRUNCATION_MARK, runtime._result_message(action, result))
+
+    def test_a_payload_that_fits_is_returned_whole(self):
+        small = {"ok": True, "operation": "capabilities", "status": 200,
+                 "body": {name: self.body[name] for name in ("desired_outputs", "validation", "source")}}
+        _, result = self.run_capabilities({}, small)
+        self.assertEqual(result, small)
+
+    def test_index_stays_bounded_for_any_payload(self):
+        body = {"section_%04d_%s" % (i, "x" * 40): {"v": "y" * 50} for i in range(1500)}
+        body["contract"] = {"text": "z" * 30000}
+        _, result = self.run_capabilities({}, {"ok": True, "status": 200, "body": body})
+        self.assertLessEqual(plan_summary.size(result), MAX_RESULT_CHARS)
+        self.assertNotIn("contract", result["inline"])
+
+
 class SummaryRobustnessTests(unittest.TestCase):
     def nio(self):
         return copy.deepcopy(load("plan_nio_poscar_relaxed_energy.json")["response"]["body"])

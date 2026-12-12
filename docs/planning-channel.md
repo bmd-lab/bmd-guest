@@ -63,6 +63,14 @@ reply for the rest of that session (at most eight), so a section read never
 asks Compute again and cannot mix two plans. `section` is removed before the
 gate: the broker's `PLAN_FIELDS`, the gate words and the VM gate are unchanged.
 
+`compute_capabilities` without `section` likewise no longer returns a
+silently truncated contract when the payload exceeds the budget (the recorded
+f428ed0 payload is 58,888 characters). It returns an index instead: every
+section name with its size, the small sections (`schema_version`, `scope`,
+`source`, `release_identity`, `validation`, `contract`) copied verbatim while
+they fit, and a note to request sections by name. A payload that fits is
+returned whole, as before. This is client-side selection in the runtime.
+
 `prompts/planning.txt` now asks the model to map a goal to Compute's
 `desired_outputs`, compare at most three plans when several fit, read
 `new_calculation_admission` before suggesting a method, report closed
@@ -157,7 +165,7 @@ Record:
   and a reviewer's reading of whether closed combinations, alternatives and
   status words match Compute's.
 
-Retrieve capability sections if the runtime reports truncation. Preserve
+Retrieve capability sections named in the index the runtime returns. Preserve
 Compute's validation/release caveats. No plan is a scientific result.
 
 Verify the boundaries before declaring the channel operational:

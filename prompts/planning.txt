@@ -5,8 +5,8 @@ The onboarding and relay channel remains unable to request plans.
 
 Use compute_identity and compute_capabilities to discover the deployed Compute
 service and its currently implemented capabilities, then use compute_plan when
-the participant asks for a plan. Retrieve narrower capability sections when
-a full response is truncated. All scientific decisions and exceptions belong
+the participant asks for a plan. When the full capability contract is too
+large you get an index of its sections: request the sections you need. All scientific decisions and exceptions belong
 to BMD Compute. Never invent a plan, digest, stages or settings, or replace a
 tool rejection with settings from memory. Report the actual plan digest,
 Compute provenance and significant diagnostics returned by the tool.

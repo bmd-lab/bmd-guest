@@ -94,11 +94,34 @@ def build_system_prompt(base, tools, aliases):
     return base.rstrip() + "\n\n" + roots.join(tools.split(ROOTS_PLACEHOLDER)).rstrip() + "\n"
 
 
+# Small capability sections copied into the index when the whole payload does
+# not fit, in this order, while they fit.
+CAPABILITY_INDEX_INLINE = ("schema_version", "scope", "source", "release_identity", "validation", "contract")
+CAPABILITY_INDEX_NOTE = ("The full capability contract exceeds the tool-result budget, so it is not shown "
+                         "truncated. Request one section with compute_capabilities {\"section\": \"<name>\"}.")
+
+
+def _capability_index(reply, body):
+    """A bounded index of a capability payload too large for one result:
+    each section's name and size, plus small sections copied verbatim."""
+    index = {"ok": True, "status": reply.get("status"), "index": True, "note": CAPABILITY_INDEX_NOTE,
+             "sections": [{"section": name, "chars": plan_summary.size(body[name])} for name in sorted(body)],
+             "inline": {}}
+    if plan_summary.size(index) > MAX_RESULT_CHARS:
+        index["sections"] = sorted(body)[:200]
+    for name in CAPABILITY_INDEX_INLINE:
+        if name in body and plan_summary.size(index) + plan_summary.size(body[name]) + len(name) + 6 <= MAX_RESULT_CHARS:
+            index["inline"][name] = body[name]
+    return index
+
+
 def _capabilities(reply, payload):
     if not reply.get("ok") or type(reply.get("body")) is not dict:
         return reply
     section = payload.get("section")
     if section is None:
+        if plan_summary.size(reply) > MAX_RESULT_CHARS:
+            return _capability_index(reply, reply["body"])
         return reply
     body = reply["body"]
     if section not in body:
