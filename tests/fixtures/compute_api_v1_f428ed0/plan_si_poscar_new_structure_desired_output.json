@@ -1,0 +1,34 @@
+{
+  "case": "plan_si_poscar_new_structure_desired_output",
+  "request": {
+    "body": {
+      "structure": {
+        "format": "poscar",
+        "text": "Si\n5.43\n0.0 0.5 0.5\n0.5 0.0 0.5\n0.5 0.5 0.0\nSi\n2\ndirect\n0.0 0.0 0.0\n0.25 0.25 0.25\n"
+      },
+      "workflow": {
+        "desired_output": "new_structure"
+      }
+    },
+    "method": "POST",
+    "path": "/api/v1/plans",
+    "principal": "bmd-guest-observer"
+  },
+  "response": {
+    "body": {
+      "api_version": "v1",
+      "error": {
+        "code": "invalid_request",
+        "fields": [
+          {
+            "field": "workflow.desired_output",
+            "problem": "use_structure_search_plans"
+          }
+        ],
+        "message": "The plan request is invalid."
+      }
+    },
+    "content_type": "application/json",
+    "status": 422
+  }
+}

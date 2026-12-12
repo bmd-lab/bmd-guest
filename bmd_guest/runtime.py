@@ -23,6 +23,7 @@ import sys
 
 from .evidence import EvidenceReader
 from .library import ReferenceLibrary
+from . import plan_summary
 from .preflight import IsolationError, IsolationRequirements, require_isolation
 from .readonly_protocol import (
     TRANSPORTS, Advice, Operation, PolicyError, ReadRequest, parse_model_turn,
@@ -30,6 +31,9 @@ from .readonly_protocol import (
 
 DEFAULT_MAX_STEPS = 16
 MAX_RESULT_CHARS = 20000
+# Distinct plan requests remembered per session, so that a section read of a
+# plan just summarised never asks Compute again.
+MAX_CACHED_PLANS = 8
 MAX_CONVERSATION_CHARS = 90000          # default; set per model with the broker's context_chars
 MIN_CONTEXT_CHARS, MAX_CONTEXT_LIMIT = 8000, 1_000_000
 MAX_LINE_BYTES = 16 * 1024 * 1024
@@ -90,11 +94,34 @@ def build_system_prompt(base, tools, aliases):
     return base.rstrip() + "\n\n" + roots.join(tools.split(ROOTS_PLACEHOLDER)).rstrip() + "\n"
 
 
+# Small capability sections copied into the index when the whole payload does
+# not fit, in this order, while they fit.
+CAPABILITY_INDEX_INLINE = ("schema_version", "scope", "source", "release_identity", "validation", "contract")
+CAPABILITY_INDEX_NOTE = ("The full capability contract exceeds the tool-result budget, so it is not shown "
+                         "truncated. Request one section with compute_capabilities {\"section\": \"<name>\"}.")
+
+
+def _capability_index(reply, body):
+    """A bounded index of a capability payload too large for one result:
+    each section's name and size, plus small sections copied verbatim."""
+    index = {"ok": True, "status": reply.get("status"), "index": True, "note": CAPABILITY_INDEX_NOTE,
+             "sections": [{"section": name, "chars": plan_summary.size(body[name])} for name in sorted(body)],
+             "inline": {}}
+    if plan_summary.size(index) > MAX_RESULT_CHARS:
+        index["sections"] = sorted(body)[:200]
+    for name in CAPABILITY_INDEX_INLINE:
+        if name in body and plan_summary.size(index) + plan_summary.size(body[name]) + len(name) + 6 <= MAX_RESULT_CHARS:
+            index["inline"][name] = body[name]
+    return index
+
+
 def _capabilities(reply, payload):
     if not reply.get("ok") or type(reply.get("body")) is not dict:
         return reply
     section = payload.get("section")
     if section is None:
+        if plan_summary.size(reply) > MAX_RESULT_CHARS:
+            return _capability_index(reply, reply["body"])
         return reply
     body = reply["body"]
     if section not in body:
@@ -105,14 +132,34 @@ def _capabilities(reply, payload):
             "source": body.get("source"), "release_identity": body.get("release_identity")}
 
 
-def execute(request, channel, evidence, library):
-    """Run one validated read-only request. Never raises for tool failures."""
+def _plan(payload, channel, plans):
+    """One plan request through the gate, at most once per distinct request in
+    a session. Returns a bounded summary, or one section verbatim."""
+    section = payload.pop("section", None)
+    key = json.dumps(payload, sort_keys=True, ensure_ascii=False)
+    reply = plans.get(key) if plans is not None else None
+    if reply is None:
+        reply = channel.call({"op": "gate", "word": "plan", "input": payload})["reply"]
+        if plans is not None and type(reply) is dict and reply.get("ok") is True:
+            # Only Compute's answers are kept; a gate failure may be retried.
+            if len(plans) >= MAX_CACHED_PLANS:
+                del plans[next(iter(plans))]
+            plans[key] = reply
+    if section is None:
+        return plan_summary.summarize(reply, MAX_RESULT_CHARS)
+    return plan_summary.section(reply, section, MAX_RESULT_CHARS)
+
+
+def execute(request, channel, evidence, library, plans=None):
+    """Run one validated read-only request. Never raises for tool failures.
+    `plans` is the session's plan cache (see _plan)."""
     kind, word = TRANSPORTS[request.operation]
     payload = request.payload_copy()
     try:
+        if kind == "vm_gate" and request.operation is Operation.PLAN:
+            return _plan(payload, channel, plans)
         if kind == "vm_gate":
-            gate_input = payload if request.operation is Operation.PLAN else None
-            reply = channel.call({"op": "gate", "word": word, "input": gate_input})["reply"]
+            reply = channel.call({"op": "gate", "word": word, "input": None})["reply"]
             if request.operation is Operation.CAPABILITIES:
                 return _capabilities(reply, payload)
             return reply
@@ -187,6 +234,7 @@ def run_session(question, channel, system_prompt, evidence=None, library=None,
     messages = [{"role": "system", "content": system_prompt}] + earlier + [{"role": "user", "content": question}]
     keep_from = 1 + len(earlier)
     searched, rechecked = False, False
+    plans = {}
     for step in range(max_steps):
         content = channel.call({"op": "chat", "messages": _fit(messages, keep_from, context_chars)})["content"]
         messages.append({"role": "assistant", "content": content})
@@ -205,7 +253,7 @@ def run_session(question, channel, system_prompt, evidence=None, library=None,
             return turn.text
         if turn.operation is Operation.REFERENCE_SEARCH:
             searched = True
-        messages.append({"role": "user", "content": _result_message(turn, execute(turn, channel, evidence, library))})
+        messages.append({"role": "user", "content": _result_message(turn, execute(turn, channel, evidence, library, plans))})
     messages.append({"role": "user", "content":
                      'The tool budget is used up. Reply now with {"final": {"text": ...}} using what you have, '
                      "and say what evidence is still missing."})

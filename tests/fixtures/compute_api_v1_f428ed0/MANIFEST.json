@@ -1,0 +1,34 @@
+{
+  "compute_commit": "f428ed065a42cd2037de94f46f590de4495debcb",
+  "files": {
+    "Bi2Se3.POSCAR": "3b6a7a0f65dc43a834082087a8de04a4ad108d2d8a5ea0b33019752ab735fa81",
+    "NiO.POSCAR": "1b7dd427ec1e9dc84153b000742cc50cdad0a45fba4620527e0b99b44c85a33b",
+    "Si.POSCAR": "07e98b2b06f8944dc81a42a5eb010ec7b8a0b5f1dca73b893dc67293c575f222",
+    "capabilities.json": "2329a07baac334dfae266abffeaf01bbd49c735f22cf547730573657aac85dfb",
+    "identity.json": "5e21cf04184c82a17db18d7bb521f6cf3774ce1589b599414a7b2915cbb0e926",
+    "plan_bi2se3_poscar_electronic_band_structure.json": "82274c453d513e14fd51f217eb4888353458831cdc64630d6361f9438fc6c66f",
+    "plan_bi2se3_poscar_electronic_dos.json": "b39b647b7206a3383d0ac28ce7021b0a327cc90b26c32ba237396277d38d0f18",
+    "plan_bi2se3_poscar_energy_only.json": "05761b506cfc27997e9c585a7984c710fcc79afca1191fc6834802acdfc61d8c",
+    "plan_bi2se3_poscar_relaxed_energy.json": "38c6403444b5ea535686b979b40c2778eef1987a7fe69dd268879f8f8481b4e0",
+    "plan_nio_poscar_relaxed_energy.json": "1ce87293b9aa6b22066a25e2bb0684dfcf6d6242b869491f1b92dae9c400ec6a",
+    "plan_si_custom_pbe_relax_hse06_static.json": "0015447a01e6b169fb7aef6c0717f99aeb74931c2cd31015b53a69e6daea2c08",
+    "plan_si_poscar_electronic_band_structure.json": "89cff73cb9abcdf7b2e889817dd106430dee58d7fae1a70b592bf2c21ccfa14a",
+    "plan_si_poscar_invalid_structure.json": "fb43ab73cc0ca22b0a1d948b09746b629f457e53ae3fe3bf0644e0ecd269fefa",
+    "plan_si_poscar_new_structure_desired_output.json": "f2753026ad615741194cfaadad5f48bcceeaedbc04400611b838a4904f107cca",
+    "plan_si_poscar_relaxed_energy.json": "fc06ce9e267f32694dc2c4afc2c3723414df0dc8131dfa00f892955ee210eda4",
+    "plan_si_poscar_unknown_desired_output.json": "2f719bf227bcbd9c47dbef8dfac42ac18537b6b0e28ee97e0e5b853867d9f503",
+    "plan_si_relaxed_energy_manual.json": "4a807b19b01c039887ce8040c04ad09c935b8715cff3f844b0006cbb243ae269"
+  },
+  "recorded_here": [
+    "Bi2Se3.POSCAR",
+    "Si.POSCAR",
+    "capabilities.json",
+    "identity.json",
+    "plan_bi2se3_poscar_electronic_band_structure.json",
+    "plan_si_poscar_invalid_structure.json",
+    "plan_si_poscar_new_structure_desired_output.json",
+    "plan_si_poscar_unknown_desired_output.json"
+  ],
+  "schema": "bmd_guest.compute_fixtures",
+  "schema_version": 1
+}

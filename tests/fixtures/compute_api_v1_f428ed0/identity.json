@@ -1,0 +1,29 @@
+{
+  "case": "identity",
+  "request": {
+    "body": null,
+    "method": "GET",
+    "path": "/api/v1/identity",
+    "principal": "bmd-guest-observer"
+  },
+  "response": {
+    "body": {
+      "api_version": "v1",
+      "capability_schema_version": 1,
+      "compute_source": {
+        "dirty": false,
+        "git_commit": "f428ed065a42cd2037de94f46f590de4495debcb"
+      },
+      "plan_digest_version": 2,
+      "plan_request_schema_version": 1,
+      "plan_response_schema_version": 1,
+      "principal": "bmd-guest-observer",
+      "scopes": [
+        "plan"
+      ],
+      "service": "bmd-compute"
+    },
+    "content_type": "application/json",
+    "status": 200
+  }
+}

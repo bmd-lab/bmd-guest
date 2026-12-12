@@ -69,10 +69,11 @@ _OPERATIONS = MappingProxyType({operation.value: operation for operation in Oper
 # browser route. The second element is the literal gate word; the gate itself
 # only ever calls GET /api/v1/identity, POST /api/v1/plans and the fixed
 # capability producer. Compute's `read` scope is deliberately not used (its
-# observation route writes records and contacts POWER). The capability
-# `section` only filters the returned JSON client-side. Evidence is read
-# through the local contained reader from operator-configured read-only roots,
-# and references from the operator-built library, also mounted read-only.
+# observation route writes records and contacts POWER). The capability and
+# plan `section` arguments only select from the returned JSON client-side.
+# Evidence is read through the local contained reader from operator-configured
+# read-only roots, and references from the operator-built library, also
+# mounted read-only.
 TRANSPORTS = MappingProxyType({
     Operation.IDENTITY: ("vm_gate", "identity"),
     Operation.CAPABILITIES: ("vm_gate", "capabilities"),
@@ -212,7 +213,9 @@ def _plan(arguments):
     # Shape/size checks only. Compute owns workflow availability, resource limits
     # and every scientific choice. Custom workflows are deliberately not exposed
     # in this initial protocol; adding them requires an explicit review.
-    _object(arguments, ("structure", "desired_output"), ("resources",))
+    # `section` never reaches Compute: the runtime uses it to return one
+    # section of the plan response it already holds.
+    _object(arguments, ("structure", "desired_output"), ("resources", "section"))
     structure = arguments["structure"]
     _object(structure, ("format", "text"))
     if structure["format"] not in ("poscar", "cif"):
@@ -244,6 +247,8 @@ def _plan(arguments):
     }
     if resources:
         payload["resources"] = dict(resources)
+    if "section" in arguments:
+        payload["section"] = _identifier(arguments["section"], "Invalid plan section.")
     return payload
 
 

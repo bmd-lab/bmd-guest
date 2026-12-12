@@ -86,8 +86,10 @@ The inert parser accepts exactly one tool request or one final answer per turn:
 - `compute_capabilities` with an optional `section` identifier, which only
   filters the producer's JSON on the client; the forced SSH command takes no
   arguments;
-- `compute_plan` with structure text, a Desired Output identifier and optional
-  resource overrides;
+- `compute_plan` with structure text, a Desired Output identifier, optional
+  resource overrides and an optional `section` identifier. `section` never
+  reaches the gate or Compute: the runtime returns that section from the plan
+  response it already holds for the same request in the session;
 - `evidence_list` / `evidence_read` with an operator-configured root alias and
   a relative path of plain segments: no absolute paths, `..`, hidden files,
   credential-like names, links or write options, and reads bounded to 256 KiB;
